@@ -1,0 +1,158 @@
+import { ArrowDownWideNarrowIcon, BookMarkedIcon, Columns3Icon, FilterIcon, FilterXIcon, HashIcon, ListFilterIcon, MessageSquareIcon, PaintBucketIcon, RotateCcwIcon, SunMoonIcon, UsersIcon } from "lucide-react"
+import { type ReactNode, useState } from "react"
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { Drawer, DrawerContent, DrawerTitle, useDrawerScroll } from "@/components/ui/drawer"
+import { type Issue, keyOf, short, type State, type Target } from "@/lib/issues"
+import { setSettings, THEMES, useSettings } from "@/lib/settings"
+import { KINDS, LAYOUT_ICONS, LAYOUTS, LISTS, SORTS, usePhone, useWide, type View } from "@/lib/view"
+import { cn } from "@/lib/utils"
+import { Opener } from "@/tip"
+
+type Props = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  data: State | null
+  view: View
+  panels: string[]
+  set: (change: Partial<View>) => void
+  onIssue: (t: Target) => void
+  onRepo: (name: string) => void
+  onPanel: (id: string) => void
+  onResetPanels: () => void
+  onResetFilters: () => void
+  onBoards: () => void
+  onClearFresh: () => void
+}
+type Action = { id: string; text: string; icon: ReactNode; on?: boolean; run: () => void }
+
+export function CommandMenu({ open, onOpenChange, ...rest }: Props) {
+  const phone = usePhone()
+  const body = <Body {...rest} close={() => onOpenChange(false)} />
+  return phone ? (
+    <Drawer open={open} onOpenChange={onOpenChange}>
+      <DrawerContent aria-describedby={undefined} className="pb-0">
+        <DrawerTitle className="sr-only">Commands</DrawerTitle>
+        {body}
+      </DrawerContent>
+    </Drawer>
+  ) : (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined} showCloseButton={false} className="top-[12vh] translate-y-0 gap-0 overflow-hidden bg-popover p-0 sm:max-w-xl">
+        <DialogTitle className="sr-only">Commands</DialogTitle>
+        {body}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels, onResetFilters, onBoards, onClearFresh, close }: Omit<Props, "open" | "onOpenChange"> & { close: () => void }) {
+  const wide = useWide()
+  const settings = useSettings()
+  const scroll = useDrawerScroll()
+  const [q, setQ] = useState("")
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const has = (...parts: (string | undefined)[]) => {
+    const text = parts.join(" ").toLowerCase()
+    return words.every((w) => text.includes(w))
+  }
+
+  const actions: Action[] = [
+    ...(Object.keys(LAYOUTS) as View["layout"][]).map((id) => {
+      const Icon = LAYOUT_ICONS[id]
+      return { id, text: `View as ${LAYOUTS[id].toLowerCase()}`, icon: <Icon />, on: view.layout === id, run: () => set({ layout: id }) }
+    }),
+    { id: "comments", text: view.comments ? "Hide latest comments" : "Show latest comments", icon: <MessageSquareIcon />, run: () => set({ comments: !view.comments }) },
+    { id: "open", text: view.hasOpen ? "Show repos without open issues" : "Only repos with open issues", icon: <ListFilterIcon />, run: () => set({ hasOpen: !view.hasOpen }) },
+    { id: "today", text: view.today ? "Show changes from every day" : "Only changed today", icon: <ListFilterIcon />, run: () => set({ today: !view.today }) },
+    { id: "boards", text: "Switch account", icon: <UsersIcon />, run: onBoards },
+    { id: "fresh", text: "Clear highlights", icon: <PaintBucketIcon />, run: onClearFresh },
+    { id: "filters", text: "Reset filters", icon: <FilterXIcon />, run: onResetFilters },
+    ...(wide
+      ? [
+          ...Object.entries(LISTS).map(([id, text]) => ({ id: `panel ${id}`, text: `${panels.includes(id) ? "Close" : "Add"} panel: ${text}`, icon: <Columns3Icon />, run: () => onPanel(id) })),
+          { id: "panels", text: "Reset panels", icon: <RotateCcwIcon />, run: onResetPanels },
+        ]
+      : []),
+    ...(Object.keys(SORTS) as View["sort"][]).map((id) => ({ id: `sort ${id}`, text: `Sort repos: ${SORTS[id]}`, icon: <ArrowDownWideNarrowIcon />, on: view.sort === id, run: () => set({ sort: id }) })),
+    ...(Object.keys(KINDS) as View["kind"][]).map((id) => ({ id: `kind ${id}`, text: KINDS[id], icon: <FilterIcon />, on: view.kind === id, run: () => set({ kind: id }) })),
+    ...(Object.keys(THEMES) as (keyof typeof THEMES)[]).map((id) => ({ id: `theme ${id}`, text: `Theme: ${THEMES[id]}`, icon: <SunMoonIcon />, on: settings.theme === id, run: () => setSettings({ theme: id }) })),
+  ]
+
+  const seen = new Set<string>()
+  const issues = words.length
+    ? [...(data?.updates ?? []), ...(data?.closed ?? [])].filter((i: Issue) => {
+        const key = keyOf(i)
+        if (seen.has(key) || !has(i.repo, `#${i.number}`, i.title, i.by, ...(i.labels ?? []).map((l) => l.name))) return false
+        seen.add(key)
+        return true
+      })
+    : (data?.updates.slice(0, 5) ?? [])
+  const repos = (data?.repos ?? []).filter((r) => has(r.name)).slice(0, words.length ? 8 : 5)
+  const shownActions = actions.filter((a) => has(a.text))
+
+  // A typed number opens that issue, also when it is not in the lists. Other words name the repo.
+  const number = Number(words.map((w) => /^#?(\d+)$/.exec(w)?.[1]).find(Boolean) ?? 0)
+  const others = words.filter((w) => !/^#?\d+$/.test(w))
+  const direct =
+    number > 0
+      ? (data?.repos ?? [])
+          .filter((r) => (others.length ? others.every((w) => r.name.toLowerCase().includes(w)) : view.repos.includes(r.name)))
+          .filter((r) => !seen.has(`${r.name}#${number}`))
+          .slice(0, 4)
+      : []
+
+  const run = (action: () => void) => () => {
+    close()
+    action()
+  }
+  return (
+    <Command shouldFilter={false} className="bg-transparent">
+      <CommandInput placeholder="Search issues, repos and commands" aria-label="Search issues, repos and commands" className="h-12" value={q} onValueChange={setQ} />
+      <CommandList onScroll={scroll.onScroll} className={cn(scroll.className, "mt-2 max-h-[min(26rem,60vh)] pb-2 max-md:max-h-none")}>
+        <CommandEmpty>Nothing found.</CommandEmpty>
+        {(issues.length > 0 || direct.length > 0) && (
+          <CommandGroup heading={words.length ? "Issues" : "Latest updates"}>
+            {issues.slice(0, 12).map((i) => (
+              <CommandItem key={keyOf(i)} value={keyOf(i)} onSelect={run(() => onIssue(i))} className="max-md:min-h-11">
+                <Opener issue={i} size={20} />
+                <span className="min-w-0 flex-1 truncate">{i.title}</span>
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {short(i.repo)} #{i.number}
+                </span>
+              </CommandItem>
+            ))}
+            {direct.map((r) => (
+              <CommandItem key={r.name} value={`open ${r.name}`} onSelect={run(() => onIssue({ repo: r.name, number }))} className="max-md:min-h-11">
+                <HashIcon />
+                Open {short(r.name)} #{number}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {repos.length > 0 && (
+          <CommandGroup heading="Repos">
+            {repos.map((r) => (
+              <CommandItem key={r.name} value={r.name} onSelect={run(() => onRepo(r.name))} className="max-md:min-h-11">
+                <BookMarkedIcon />
+                <span className="min-w-0 flex-1 truncate">{r.name}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{r.open} open</span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {shownActions.length > 0 && (
+          <CommandGroup heading="Commands">
+            {shownActions.map((a) => (
+              <CommandItem key={a.id} value={`do ${a.id}`} onSelect={run(a.run)} className="max-md:min-h-11">
+                {a.icon}
+                {a.text}
+                {a.on && <CommandShortcut className="tracking-normal">On</CommandShortcut>}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+      </CommandList>
+    </Command>
+  )
+}

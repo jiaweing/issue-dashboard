@@ -4,22 +4,64 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 import { Drawer as DrawerPrimitive } from "vaul"
 
-function Drawer({
-  ...props
-}: React.ComponentProps<typeof DrawerPrimitive.Root>) {
-  return <DrawerPrimitive.Root data-slot="drawer" {...props} />
+// A drawer opens at about half of the screen. Dragging it up, or typing in it, brings it to nearly the full height.
+// The last point must be 1: below it every drag moves the drawer, so its text could never scroll.
+// The content is 94dvh high, so 0.61 leaves 55dvh on screen.
+const SNAPS = [0.61, 1]
+
+type Sizes = { canGrow: boolean; full: boolean; setFull: (full: boolean) => void }
+const DrawerContext = React.createContext<Sizes | null>(null)
+
+type DrawerProps = {
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  dismissible?: boolean
+  // Off for short menus: they are as high as their content.
+  expand?: boolean
+  children?: React.ReactNode
+}
+
+function Drawer({ expand = true, open, ...props }: DrawerProps) {
+  const [snap, setSnap] = React.useState<number | string | null>(SNAPS[0])
+  const change = React.useCallback((next: number | string | null) => {
+    setSnap((now) => {
+      if (now !== next) navigator.vibrate?.(8)
+      return next
+    })
+  }, [])
+  // The next visit starts small again.
+  React.useEffect(() => {
+    if (open !== false) return
+    const timer = setTimeout(() => setSnap(SNAPS[0]), 500)
+    return () => clearTimeout(timer)
+  }, [open])
+  const sizes = React.useMemo<Sizes>(
+    () => ({ canGrow: expand, full: !expand || snap === 1, setFull: (full) => change(full ? 1 : SNAPS[0]) }),
+    [expand, snap, change]
+  )
+  return (
+    <DrawerContext value={sizes}>
+      {expand ? (
+        <DrawerPrimitive.Root
+          data-slot="drawer"
+          open={open}
+          snapPoints={SNAPS}
+          fadeFromIndex={0}
+          activeSnapPoint={snap}
+          setActiveSnapPoint={change}
+          {...props}
+        />
+      ) : (
+        <DrawerPrimitive.Root data-slot="drawer" open={open} {...props} />
+      )}
+    </DrawerContext>
+  )
 }
 
 function DrawerTrigger({
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Trigger>) {
   return <DrawerPrimitive.Trigger data-slot="drawer-trigger" {...props} />
-}
-
-function DrawerPortal({
-  ...props
-}: React.ComponentProps<typeof DrawerPrimitive.Portal>) {
-  return <DrawerPrimitive.Portal data-slot="drawer-portal" {...props} />
 }
 
 function DrawerClose({
@@ -35,10 +77,7 @@ function DrawerOverlay({
   return (
     <DrawerPrimitive.Overlay
       data-slot="drawer-overlay"
-      className={cn(
-        "fixed inset-0 z-50 bg-black/50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
-        className
-      )}
+      className={cn("fixed inset-0 z-50 bg-black/50", className)}
       {...props}
     />
   )
@@ -47,48 +86,85 @@ function DrawerOverlay({
 function DrawerContent({
   className,
   children,
+  onFocus,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Content>) {
+  const { canGrow, full, setFull } = React.use(DrawerContext)!
   return (
-    <DrawerPortal data-slot="drawer-portal">
+    <DrawerPrimitive.Portal>
       <DrawerOverlay />
       <DrawerPrimitive.Content
         data-slot="drawer-content"
         className={cn(
-          "group/drawer-content fixed z-50 flex h-auto flex-col bg-background",
-          "data-[vaul-drawer-direction=top]:inset-x-0 data-[vaul-drawer-direction=top]:top-0 data-[vaul-drawer-direction=top]:mb-24 data-[vaul-drawer-direction=top]:max-h-[80vh] data-[vaul-drawer-direction=top]:rounded-b-lg",
-          "data-[vaul-drawer-direction=bottom]:inset-x-0 data-[vaul-drawer-direction=bottom]:bottom-0 data-[vaul-drawer-direction=bottom]:mt-24 data-[vaul-drawer-direction=bottom]:max-h-[80vh] data-[vaul-drawer-direction=bottom]:rounded-t-lg",
-          "data-[vaul-drawer-direction=right]:inset-y-0 data-[vaul-drawer-direction=right]:right-0 data-[vaul-drawer-direction=right]:w-3/4 data-[vaul-drawer-direction=right]:sm:max-w-sm",
-          "data-[vaul-drawer-direction=left]:inset-y-0 data-[vaul-drawer-direction=left]:left-0 data-[vaul-drawer-direction=left]:w-3/4 data-[vaul-drawer-direction=left]:sm:max-w-sm",
+          "fixed inset-x-0 bottom-0 z-50 flex flex-col rounded-t-2xl bg-background outline-none dark:bg-popover",
+          canGrow ? "h-[94dvh]" : "max-h-[85dvh]",
           className
         )}
+        onFocus={(e) => {
+          onFocus?.(e)
+          // The keyboard takes half of the screen, so the drawer takes the rest.
+          if (!full && e.target.matches("textarea, input:not([type=checkbox], [type=radio])")) setFull(true)
+        }}
         {...props}
       >
-        <div className="mx-auto mt-4 hidden h-2 w-[100px] shrink-0 rounded-full bg-muted group-data-[vaul-drawer-direction=bottom]/drawer-content:block" />
+        <DrawerHandle />
         {children}
       </DrawerPrimitive.Content>
-    </DrawerPortal>
+    </DrawerPrimitive.Portal>
   )
+}
+
+function DrawerHandle() {
+  const { canGrow, full, setFull } = React.use(DrawerContext)!
+  const pressedAt = React.useRef(0)
+  const bar = <span className="h-1.5 w-10 rounded-full bg-foreground/20" />
+  if (!canGrow) return <div className="flex h-7 shrink-0 items-center justify-center">{bar}</div>
+  return (
+    <button
+      type="button"
+      data-slot="drawer-handle"
+      aria-label={full ? "Make smaller" : "Make taller"}
+      aria-expanded={full}
+      className="relative mx-auto flex h-7 w-32 shrink-0 items-center justify-center rounded-full outline-none after:absolute after:-inset-y-2 after:inset-x-0 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      onPointerDown={(e) => {
+        pressedAt.current = e.clientY
+      }}
+      onClick={(e) => {
+        // The end of a drag is a click too, but not a tap.
+        if (e.detail === 0 || Math.abs(e.clientY - pressedAt.current) < 6) setFull(!full)
+      }}
+    >
+      {bar}
+    </button>
+  )
+}
+
+// For the element that scrolls inside a drawer. At half height a drag moves the drawer. At full height
+// the text scrolls, and a pull down from its top brings the drawer back.
+function useDrawerScroll() {
+  const sizes = React.use(DrawerContext)
+  const [atTop, setAtTop] = React.useState(true)
+  return {
+    className: cn(
+      "min-h-0 flex-1 overflow-y-auto overscroll-contain",
+      sizes && (!sizes.full ? "touch-none" : atTop ? "touch-pan-down" : "touch-pan-y"),
+      // The part below the screen must not hide the end of the text.
+      sizes?.canGrow && "after:block after:h-(--snap-point-height)"
+    ),
+    onScroll: (e: React.UIEvent<HTMLElement>) => setAtTop(e.currentTarget.scrollTop <= 0),
+  }
+}
+
+function DrawerBody({ className, ...props }: React.ComponentProps<"div">) {
+  const scroll = useDrawerScroll()
+  return <div data-slot="drawer-body" {...props} onScroll={scroll.onScroll} className={cn(scroll.className, className)} />
 }
 
 function DrawerHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="drawer-header"
-      className={cn(
-        "flex flex-col gap-0.5 p-4 group-data-[vaul-drawer-direction=bottom]/drawer-content:text-center group-data-[vaul-drawer-direction=top]/drawer-content:text-center md:gap-1.5 md:text-left",
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
-function DrawerFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="drawer-footer"
-      className={cn("mt-auto flex flex-col gap-2 p-4", className)}
+      className={cn("flex shrink-0 flex-col gap-0.5 px-4 py-2", className)}
       {...props}
     />
   )
@@ -122,13 +198,12 @@ function DrawerDescription({
 
 export {
   Drawer,
-  DrawerPortal,
-  DrawerOverlay,
   DrawerTrigger,
   DrawerClose,
   DrawerContent,
+  DrawerBody,
   DrawerHeader,
-  DrawerFooter,
   DrawerTitle,
   DrawerDescription,
+  useDrawerScroll,
 }

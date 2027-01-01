@@ -1,5 +1,5 @@
-// Runs on the PC. Reads GitHub with the signed-in `gh` account, serves the page on localhost,
-// and sends the numbers to the Worker. The Worker asks for single issues over a socket.
+// Runs on your PC. Reads GitHub with the signed-in `gh` account or GITHUB_TOKEN and serves the page on localhost.
+// With SITE it also sends the numbers to your Worker, which asks for single issues over a socket.
 // The GitHub login never leaves this PC.
 // No dependencies. Asks GitHub every 15 seconds while a page is open somewhere, else every 5 minutes.
 import { execFile } from 'node:child_process';
@@ -10,8 +10,11 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-const PORT = Number(process.env.PORT || 4747);
-const SITE = 'https://issues.jiaweing.com';
+const here = fileURLToPath(new URL('.', import.meta.url));
+try { process.loadEnvFile(join(here, '.env')); } catch { /* No file, no settings. */ }
+const { PORT: port = '4747', SITE = '', ACCOUNTS = '', GITHUB_TOKEN = '', PUSH_KEY, VIEW_KEY, LOCALAPPDATA = '' } = process.env;
+const PORT = Number(port);
+const accounts = ACCOUNTS.toLowerCase().split(/[\s,+]+/).filter(Boolean);
 const POLL_MS = 15_000;
 const QUIET_MS = 5 * 60_000;
 const WATCH_MS = 45_000;
@@ -21,13 +24,14 @@ const WEEK_MS = 7 * 86_400_000;
 const BEAT_MS = 30_000;
 const SNIPPET = 240;
 const run = promisify(execFile);
-const here = fileURLToPath(new URL('.', import.meta.url));
 const dist = join(here, 'dist');
 const saved = join(here, 'repos.json');
 const log = (...parts) => console.error(new Date().toISOString(), ...parts);
 
 // { push, view }: push lets this PC send numbers, view shows private repos on a device.
-const keys = await readFile(join(process.env.LOCALAPPDATA, 'issue-dashboard', 'keys.json'), 'utf8').then(JSON.parse, () => null);
+const keys = !SITE ? null
+  : PUSH_KEY && VIEW_KEY ? { push: PUSH_KEY, view: VIEW_KEY }
+  : await readFile(join(LOCALAPPDATA, 'issue-dashboard', 'keys.json'), 'utf8').then(JSON.parse, () => null);
 
 let token = '';
 let repos = await readFile(saved, 'utf8').then(JSON.parse, () => []); // node ids
@@ -43,9 +47,10 @@ let siteHas = '';
 let siteDown = false;
 let busy = false;
 let discovering = false;
-const extras = new Map(); // issue id -> { at, labels, comments, comment }
+const extras = new Map(); // issue id -> { at, by, avatar, labels, comments, comment }
 
 async function readToken() {
+  if (GITHUB_TOKEN) { token = GITHUB_TOKEN; return; }
   const { stdout } = await run('gh', ['auth', 'token'], { windowsHide: true });
   token = stdout.trim();
 }
@@ -77,12 +82,13 @@ async function discover() {
       `query($after: String) { viewer { repositories(first: 100, after: $after, isArchived: false,
         ownerAffiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR]) {
         pageInfo { hasNextPage endCursor }
-        nodes { id open: issues(states: OPEN) { totalCount }
+        nodes { id owner { login } open: issues(states: OPEN) { totalCount }
           last: issues(first: 1, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { updatedAt } } } } } }`,
       { after },
     );
     const page = viewer.repositories;
     for (const r of page.nodes) {
+      if (accounts.length && !accounts.includes(r.owner.login.toLowerCase())) continue;
       const last = r.last.nodes[0];
       if (r.open.totalCount || (last && Date.now() - Date.parse(last.updatedAt) < WEEK_MS)) found.push(r.id);
     }
@@ -124,12 +130,13 @@ function toItem(repo, n) {
     n.state === 'CLOSED' && near(n.closedAt, n.updatedAt) ? 'closed'
     : near(n.createdAt, n.updatedAt) ? 'opened'
     : 'updated';
-  const { labels = [], comments = 0, comment = null } = extras.get(n.id) ?? {};
-  return { repo, number: n.number, title: n.title, url: n.url, state: n.state, what, updatedAt: n.updatedAt, closedAt: n.closedAt, labels, comments, comment };
+  const { by = '', avatar = '', labels = [], comments = 0, comment = null } = extras.get(n.id) ?? {};
+  return { repo, number: n.number, title: n.title, url: n.url, state: n.state, what, updatedAt: n.updatedAt, closedAt: n.closedAt, by, avatar, labels, comments, comment };
 }
 
 const tags = (labels) => (labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color }));
-const by = (author) => author?.login ?? 'ghost';
+// The picture's address without the part that is the same for everybody.
+const who = (author) => ({ by: author?.login ?? 'ghost', avatar: /^https:\/\/avatars\.githubusercontent\.com\/([\w/]+)/.exec(author?.avatarUrl)?.[1] ?? '' });
 
 // Labels and the newest comment. Only for issues that are new or changed, so it costs almost nothing.
 async function readExtras(issues) {
@@ -140,19 +147,20 @@ async function readExtras(issues) {
   const next = async () => {
     for (let part = parts.shift(); part; part = parts.shift()) {
       const { nodes } = await gql(
-        `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Issue { id labels(first: 10) { nodes { name color } }
-          comments(last: 1) { totalCount nodes { author { login } createdAt bodyText } } } } }`,
+        `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Issue { id author { login avatarUrl } labels(first: 10) { nodes { name color } }
+          comments(last: 1) { totalCount nodes { author { login avatarUrl } createdAt bodyText } } } } }`,
         { ids: part },
       );
       for (const n of nodes) {
         if (!n?.id) continue;
         const c = n.comments.nodes[0];
-        const text = c?.bodyText.replace(/\s+/g, ' ').trim() ?? '';
+        const text = c?.bodyText.replace(/\s+/g, ' ').trim() || 'Attachment';
         extras.set(n.id, {
           at: all.get(n.id),
+          ...who(n.author),
           labels: tags(n.labels),
           comments: n.comments.totalCount,
-          comment: text ? { by: by(c.author), at: c.createdAt, text: text.length > SNIPPET ? `${text.slice(0, SNIPPET)}…` : text } : null,
+          comment: c ? { ...who(c.author), at: c.createdAt, text: text.length > SNIPPET ? `${text.slice(0, SNIPPET)}…` : text } : null,
         });
       }
     }
@@ -170,9 +178,9 @@ async function readIssue({ repo, number, before }) {
   try {
     const { repository } = await gql(
       `query($owner: String!, $name: String!, $number: Int!, $before: String) { repository(owner: $owner, name: $name) { issue(number: $number) {
-        title url state createdAt closedAt bodyHTML author { login } labels(first: 20) { nodes { name color } }
+        title url state createdAt closedAt bodyHTML author { login avatarUrl } labels(first: 20) { nodes { name color } }
         comments(last: 30, before: $before) { totalCount pageInfo { hasPreviousPage startCursor }
-          nodes { id author { login } createdAt url bodyHTML } } } } }`,
+          nodes { id author { login avatarUrl } createdAt url bodyHTML } } } } }`,
       { owner, name, number: Number(number), before: before || null },
     );
     const n = repository?.issue;
@@ -180,10 +188,10 @@ async function readIssue({ repo, number, before }) {
     return {
       status: 200,
       body: JSON.stringify({
-        title: n.title, url: n.url, state: n.state, by: by(n.author), createdAt: n.createdAt, closedAt: n.closedAt, html: bare(n.bodyHTML), labels: tags(n.labels),
+        title: n.title, url: n.url, state: n.state, ...who(n.author), createdAt: n.createdAt, closedAt: n.closedAt, html: bare(n.bodyHTML), labels: tags(n.labels),
         total: n.comments.totalCount,
         before: n.comments.pageInfo.hasPreviousPage ? n.comments.pageInfo.startCursor : null,
-        comments: n.comments.nodes.map((c) => ({ id: c.id, by: by(c.author), at: c.createdAt, url: c.url, html: bare(c.bodyHTML) })),
+        comments: n.comments.nodes.map((c) => ({ id: c.id, ...who(c.author), at: c.createdAt, url: c.url, html: bare(c.bodyHTML) })),
       }),
     };
   } catch (e) {
@@ -302,7 +310,7 @@ async function turn() {
   }
 }
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 createServer(async (req, res) => {
   // Only this PC, and only under its own name, so other websites can't read it.
   if (![`localhost:${PORT}`, `127.0.0.1:${PORT}`].includes(req.headers.host)) return res.writeHead(403).end();
@@ -320,7 +328,9 @@ createServer(async (req, res) => {
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     return res.end(body ?? '{"ok":false}');
   }
-  const name = /^\/(updates|closed|[\w.-]+\/[\w.-]+\/\d+)?$/.test(url.pathname) ? 'index.html' : url.pathname;
+  if (url.pathname.startsWith('/api/')) return res.writeHead(404).end();
+  // Every address without a file ending is the page itself.
+  const name = /\.(html|js|css|svg|png|webmanifest)$/.test(url.pathname) ? url.pathname : 'index.html';
   const file = normalize(join(dist, name));
   const body = file.startsWith(dist + sep) ? await readFile(file).catch(() => null) : null;
   if (!body) return res.writeHead(404).end();

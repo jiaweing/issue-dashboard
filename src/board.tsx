@@ -1,0 +1,499 @@
+import { CheckIcon, CircleCheckIcon, Columns3Icon, CopyIcon, ExternalLinkIcon, FilterIcon, FilterXIcon, HashIcon, LinkIcon, LockIcon, MessageSquareIcon, PanelRightOpenIcon, PlusIcon, SquareArrowOutUpRightIcon, TypeIcon } from "lucide-react"
+import { createContext, type KeyboardEvent, type MouseEvent, memo, type ReactNode, use, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu"
+import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
+import { Tags } from "@/issue-panel"
+import { ago, type Issue, isPlainClick, keyOf, pathOf, type Repo, short } from "@/lib/issues"
+import { useSettings } from "@/lib/settings"
+import { useHold } from "@/lib/touch"
+import { cn } from "@/lib/utils"
+import { MOD, usePhone, type View } from "@/lib/view"
+import { Avatar, Opener } from "@/tip"
+
+const focus = "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+
+export function Change({ n, closed }: { n: number; closed?: boolean }) {
+  return (
+    <span className={cn("text-xs tabular-nums", n ? (closed ? "text-closed" : "text-open") : "text-muted-foreground")}>
+      {closed ? "−" : "+"}
+      {n}
+    </span>
+  )
+}
+
+// The colour behind a row that just changed. `at` is when it changed, so a row that is drawn later does not start again.
+function Fresh({ at }: { at: number }) {
+  const { stay, tint } = useSettings()
+  const [delay] = useState(() => `${Math.min(0, at - Date.now())}ms`)
+  if (tint === "off") return null
+  return <span aria-hidden className="pointer-events-none absolute inset-0 -z-10 rounded-[inherit] fresh" style={stay === "0" ? { animation: "none" } : { animationDelay: delay }} />
+}
+
+export const RepoRow = memo(function RepoRow({ repo, fresh, on }: { repo: Repo; fresh: number | undefined; on: boolean; now: number }) {
+  return (
+    <button
+      type="button"
+      data-key={repo.name}
+      aria-pressed={on}
+      className={cn(
+        "relative isolate flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-left text-sm select-none hover:bg-foreground/5",
+        focus,
+        on && "bg-foreground/10 hover:bg-foreground/10",
+      )}
+    >
+      {fresh && <Fresh key={fresh} at={fresh} />}
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          <span className={cn("truncate", on && "font-medium")}>{short(repo.name)}</span>
+          {repo.isPrivate && <LockIcon aria-label="Private" className="size-3 shrink-0 text-muted-foreground" />}
+        </span>
+        <span className="block truncate text-xs text-muted-foreground">{repo.name.split("/")[0]}</span>
+      </span>
+      <span
+        className="flex shrink-0 items-center gap-3"
+        data-tip={`${repo.open} open\n${repo.opened} opened today\n${repo.closed} closed today${repo.updatedAt ? `\nLast change ${ago(repo.updatedAt)} ago` : ""}`}
+      >
+        {repo.opened > 0 && <Change n={repo.opened} />}
+        {repo.closed > 0 && <Change n={repo.closed} closed />}
+        <span className="min-w-9 text-right font-semibold tabular-nums">{repo.open}</span>
+      </span>
+    </button>
+  )
+})
+
+export const LIST_LOOK = {
+  list: "",
+  cards: "flex flex-col gap-2 p-1",
+  grid: "grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2 p-1 lg:grid-cols-[repeat(auto-fill,minmax(13rem,1fr))]",
+  compact: "",
+}
+
+type ItemProps = {
+  issue: Issue
+  time: string | null
+  note?: string
+  fresh: number | undefined
+  layout: View["layout"]
+  comments: boolean
+  oneRepo: boolean
+  on: boolean
+  picked: boolean
+  // Changes twice a minute, so the times stay right.
+  now: number
+}
+
+export const IssueItem = memo(function IssueItem({ issue, time, note, fresh, layout, comments, oneRepo, on, picked }: ItemProps) {
+  const key = keyOf(issue)
+  const size = layout === "compact" ? 20 : 24
+  const face = picked ? (
+    <span className="flex shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground" style={{ width: size, height: size }}>
+      <CheckIcon aria-label="Selected" className="size-3.5" />
+    </span>
+  ) : (
+    <Opener issue={issue} size={size} />
+  )
+  const where = `${oneRepo ? "" : `${short(issue.repo)} `}#${issue.number}`
+  const when = (
+    <span data-time={time ?? undefined} className="shrink-0 text-xs text-muted-foreground tabular-nums">
+      {ago(time)}
+    </span>
+  )
+  const comment = comments && layout !== "compact" ? issue.comment : null
+  const count = !!issue.comments && (
+    <span className="inline-flex items-center gap-1 tabular-nums" data-peek={comment ? undefined : key}>
+      <MessageSquareIcon aria-label="Comments" className="size-3" />
+      {issue.comments}
+    </span>
+  )
+  const card = layout === "cards" || layout === "grid"
+
+  return (
+    <a
+      href={pathOf(issue)}
+      data-key={key}
+      data-peek={layout === "compact" ? key : undefined}
+      draggable={false}
+      aria-current={on || undefined}
+      className={cn(
+        "relative isolate text-sm select-none",
+        focus,
+        card
+          ? "flex min-w-0 flex-col gap-2 rounded-lg bg-muted/50 p-3 hover:bg-muted lg:bg-background lg:hover:bg-background/60 dark:lg:bg-muted/40 dark:lg:hover:bg-muted/80"
+          : "flex items-center gap-3 rounded-md px-3 hover:bg-foreground/5",
+        layout === "list" && "min-h-11 items-start py-2",
+        layout === "compact" && "min-h-11 md:min-h-8",
+        (on || picked) && "bg-foreground/10 hover:bg-foreground/10 lg:bg-foreground/10 lg:hover:bg-foreground/10 dark:lg:bg-foreground/10 dark:lg:hover:bg-foreground/10",
+      )}
+    >
+      {fresh && <Fresh key={fresh} at={fresh} />}
+      {layout === "compact" && (
+        <>
+          {face}
+          <span className="min-w-0 flex-1 truncate">{issue.title}</span>
+          <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground tabular-nums">{where}</span>
+          <span className="w-7 shrink-0 text-right">{when}</span>
+        </>
+      )}
+      {layout === "list" && (
+        <>
+          {face}
+          <span className="min-w-0 flex-1 wrap-anywhere">
+            {issue.title}
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              {where}
+              {note && ` · ${note}`}
+              {count}
+            </span>
+            {comment && (
+              <span data-peek={key} className="mt-1 flex items-start gap-1.5 text-xs text-muted-foreground">
+                <Avatar login={comment.by} path={comment.avatar} size={16} />
+                <span className="line-clamp-2">{comment.text}</span>
+              </span>
+            )}
+          </span>
+          {when}
+        </>
+      )}
+      {card && (
+        <>
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            {face}
+            <span className="min-w-0 flex-1 truncate">{where}</span>
+            {count}
+            {when}
+          </span>
+          <span className={cn("wrap-anywhere", layout === "grid" && "line-clamp-3")}>{issue.title}</span>
+          <Tags labels={issue.labels} max={layout === "grid" ? 2 : 4} />
+          {comment && (
+            <span data-peek={key} className="space-y-1 text-xs text-muted-foreground">
+              <span className="flex items-center gap-1.5">
+                <Avatar login={comment.by} path={comment.avatar} size={16} />
+                <span className="truncate font-medium text-foreground">{comment.by}</span>
+                <span className="shrink-0 tabular-nums">{ago(comment.at)}</span>
+              </span>
+              <span className={cn("wrap-anywhere", layout === "grid" ? "line-clamp-4" : "line-clamp-3")}>{comment.text}</span>
+            </span>
+          )}
+        </>
+      )}
+    </a>
+  )
+})
+
+const rowOf = (e: { target: EventTarget }) => (e.target as Element).closest<HTMLElement>("[data-key]")
+export const keysIn = (list: Element) => [...new Set([...list.querySelectorAll<HTMLElement>("[data-key]")].map((r) => r.dataset.key!))]
+export const toggled = (list: string[], key: string) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key])
+function between(keys: string[], a: string, b: string) {
+  const [from, to] = [keys.indexOf(a), keys.indexOf(b)].sort((x, y) => x - y)
+  return from < 0 ? [b] : keys.slice(from, to + 1)
+}
+
+// Picking rows works as in a file manager: Ctrl or ⌘ adds one, Shift takes a range, arrows move.
+export function usePicks(picked: string[], setPicked: (keys: string[]) => void, press: (key: string, list: string) => void) {
+  const anchor = useRef("")
+  const range = (list: Element, key: string, add: boolean) => {
+    const keys = between(keysIn(list), anchor.current || key, key)
+    setPicked(add ? [...new Set([...picked, ...keys])] : keys)
+  }
+  return {
+    // Without this, Shift and a click mark the text between the rows.
+    onMouseDown(e: MouseEvent<HTMLElement>) {
+      if (!e.shiftKey) return
+      e.preventDefault()
+      rowOf(e)?.focus()
+    },
+    onClick(e: MouseEvent<HTMLElement>) {
+      const row = rowOf(e)
+      if (!row) return
+      const key = row.dataset.key!
+      const mod = e.ctrlKey || e.metaKey
+      if (e.shiftKey) range(e.currentTarget, key, mod)
+      else {
+        anchor.current = key
+        if (mod) setPicked(toggled(picked, key))
+        else if (isPlainClick(e)) press(key, e.currentTarget.dataset.panel!)
+        else return
+      }
+      e.preventDefault()
+    },
+    onKeyDown(e: KeyboardEvent<HTMLElement>) {
+      const row = rowOf(e)
+      if (!row || e.altKey) return
+      const key = row.dataset.key!
+      if (e.key === " " && row.tagName === "A") {
+        e.preventDefault()
+        anchor.current = key
+        return setPicked(toggled(picked, key))
+      }
+      const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-key]")]
+      const at = rows.indexOf(row)
+      const across = Math.max(1, rows.findIndex((r) => r.offsetTop !== rows[0].offsetTop))
+      const steps: Record<string, number> = { ArrowDown: across, ArrowUp: -across, ArrowRight: across > 1 ? 1 : 0, ArrowLeft: across > 1 ? -1 : 0, Home: -at, End: rows.length - 1 - at }
+      const next = steps[e.key] ? rows[at + steps[e.key]] : undefined
+      if (!next) return
+      e.preventDefault()
+      next.focus()
+      if (!e.shiftKey) return
+      anchor.current ||= key
+      range(e.currentTarget, next.dataset.key!, false)
+    },
+  }
+}
+
+type RowsProps = {
+  kind: "repos" | "issues"
+  panel: string
+  picks: ReturnType<typeof usePicks>
+  menu: (key: string) => ReactNode
+  className?: string
+  children: ReactNode
+}
+
+// The same menu is a context menu with a mouse and a drawer on phones. There, an item closes the drawer.
+const InDrawer = createContext<(() => void) | null>(null)
+function Item({ onSelect, children }: { onSelect: () => void; children: ReactNode }) {
+  const close = use(InDrawer)
+  if (!close) return <ContextMenuItem onSelect={onSelect}>{children}</ContextMenuItem>
+  return (
+    <Button
+      variant="ghost"
+      className="h-11 w-full justify-start gap-3 px-3 font-normal [&_svg]:text-muted-foreground"
+      onClick={() => {
+        close()
+        onSelect()
+      }}
+    >
+      {children}
+    </Button>
+  )
+}
+const Gap = () => (use(InDrawer) ? <div className="h-2" /> : <ContextMenuSeparator />)
+const Keys = ({ children }: { children: ReactNode }) => (use(InDrawer) ? null : <ContextMenuShortcut>{children}</ContextMenuShortcut>)
+
+// The rows of one panel, with the menu that they share. It opens with a right click, or by holding a row.
+export function Rows({ kind, panel, picks, menu, className, children }: RowsProps) {
+  const phone = usePhone()
+  const [key, setKey] = useState("")
+  const [held, setHeld] = useState(false)
+  const hold = useHold((target) => {
+    const row = rowOf({ target })
+    if (!row) return
+    setKey(row.dataset.key!)
+    setHeld(true)
+  }, phone)
+  return (
+    <>
+      <ContextMenu>
+        <ContextMenuTrigger
+          asChild
+          disabled={phone}
+          onContextMenu={(e) => {
+            const row = rowOf(e)
+            if (row && !phone) setKey(row.dataset.key!)
+            else e.preventDefault()
+          }}
+        >
+          <div data-list={kind} data-panel={panel} className={cn("[-webkit-touch-callout:none]", className)} {...picks} {...hold}>
+            {children}
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent className="w-60">{key && menu(key)}</ContextMenuContent>
+      </ContextMenu>
+      {phone && (
+        <Drawer open={held} onOpenChange={setHeld} expand={false}>
+          <DrawerContent aria-describedby={undefined}>
+            <DrawerTitle className="truncate px-5 pb-2 text-sm text-muted-foreground">{key}</DrawerTitle>
+            <DrawerBody className="px-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <InDrawer value={() => setHeld(false)}>{key && menu(key)}</InDrawer>
+            </DrawerBody>
+          </DrawerContent>
+        </Drawer>
+      )}
+    </>
+  )
+}
+const visit = (url: string) => window.open(url, "_blank", "noopener")
+
+type RepoMenuProps = { names: string[]; picked: string[]; wide: boolean; onPick: (names: string[]) => void; onPin: (names: string[]) => void; onCopy: (text: string) => void }
+
+export function RepoMenu({ names, picked, wide, onPick, onPin, onCopy }: RepoMenuProps) {
+  const all = names.every((n) => picked.includes(n))
+  const one = names.length === 1 ? names[0] : null
+  return (
+    <>
+      <Item onSelect={() => onPick(names)}>
+        <FilterIcon />
+        {one ? "Show only this repo" : `Show only these ${names.length} repos`}
+      </Item>
+      <Item onSelect={() => onPick(all ? picked.filter((n) => !names.includes(n)) : [...new Set([...picked, ...names])])}>
+        {all ? <FilterXIcon /> : <PlusIcon />}
+        {all ? "Remove from filter" : "Add to filter"}
+        {one && <Keys>{MOD} click</Keys>}
+      </Item>
+      {wide && (
+        <Item onSelect={() => onPin(names)}>
+          <Columns3Icon />
+          Open as {one ? "panel" : "panels"}
+        </Item>
+      )}
+      <Gap />
+      {one && (
+        <>
+          <Item onSelect={() => visit(`https://github.com/${one}/issues`)}>
+            <ExternalLinkIcon />
+            Open on GitHub
+          </Item>
+          <Item onSelect={() => visit(`https://github.com/${one}/issues/new`)}>
+            <PlusIcon />
+            New issue
+          </Item>
+        </>
+      )}
+      <Item onSelect={() => onCopy(names.join("\n"))}>
+        <CopyIcon />
+        Copy {one ? "name" : "names"}
+      </Item>
+    </>
+  )
+}
+
+export const linksOf = (issues: Issue[]) => issues.map((i) => i.url).join("\n")
+export const linesOf = (issues: Issue[]) => issues.map((i) => `${keyOf(i)} ${i.title}\n${i.url}`).join("\n")
+
+type IssueMenuProps = {
+  issues: Issue[]
+  isPicked: boolean
+  wide: boolean
+  onOpen: (i: Issue) => void
+  onToggle: (i: Issue) => void
+  onOnly: (repo: string) => void
+  onPin: (repos: string[]) => void
+  onCopy: (text: string) => void
+}
+
+export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, onPin, onCopy }: IssueMenuProps) {
+  const [issue] = issues
+  if (issues.length > 1)
+    return (
+      <>
+        <Item onSelect={() => onCopy(linksOf(issues))}>
+          <LinkIcon />
+          Copy {issues.length} links
+        </Item>
+        <Item onSelect={() => onCopy(linesOf(issues))}>
+          <CopyIcon />
+          Copy as list
+          <Keys>{MOD} C</Keys>
+        </Item>
+        <Item onSelect={() => onToggle(issue)}>
+          <CircleCheckIcon />
+          Unselect this one
+        </Item>
+      </>
+    )
+  if (!issue) return null
+  return (
+    <>
+      <Item onSelect={() => onOpen(issue)}>
+        <PanelRightOpenIcon />
+        Open
+      </Item>
+      <Item onSelect={() => visit(pathOf(issue))}>
+        <SquareArrowOutUpRightIcon />
+        Open in new tab
+      </Item>
+      <Item onSelect={() => visit(issue.url)}>
+        <ExternalLinkIcon />
+        Open on GitHub
+      </Item>
+      <Gap />
+      <Item onSelect={() => onToggle(issue)}>
+        <CircleCheckIcon />
+        {isPicked ? "Unselect" : "Select"}
+        <Keys>{MOD} click</Keys>
+      </Item>
+      <Item onSelect={() => onOnly(issue.repo)}>
+        <FilterIcon />
+        <span className="truncate">Show only {short(issue.repo)}</span>
+      </Item>
+      {wide && (
+        <Item onSelect={() => onPin([issue.repo])}>
+          <Columns3Icon />
+          <span className="truncate">Open {short(issue.repo)} as panel</span>
+        </Item>
+      )}
+      <Gap />
+      <Item onSelect={() => onCopy(issue.url)}>
+        <LinkIcon />
+        Copy link
+      </Item>
+      <Item onSelect={() => onCopy(issue.title)}>
+        <TypeIcon />
+        Copy title
+      </Item>
+      <Item onSelect={() => onCopy(keyOf(issue))}>
+        <HashIcon />
+        Copy number
+      </Item>
+    </>
+  )
+}
+
+// The repo filter, in the popover on wide screens and in the filter drawer on phones.
+export function RepoPicker({ names, picked, onChange, className }: { names: string[]; picked: string[]; onChange: (names: string[]) => void; className?: string }) {
+  const [q, setQ] = useState("")
+  const shift = useRef(false)
+  const anchor = useRef("")
+  const shown = names.filter((n) => n.toLowerCase().includes(q.trim().toLowerCase()))
+  const everything = shown.length > 0 && shown.every((n) => picked.includes(n))
+  const all = () => onChange(everything ? picked.filter((n) => !shown.includes(n)) : [...new Set([...picked, ...shown])])
+  return (
+    <Command
+      shouldFilter={false}
+      className={cn("bg-transparent", className)}
+      onClickCapture={(e) => {
+        shift.current = e.shiftKey
+      }}
+      onKeyDownCapture={(e) => {
+        shift.current = e.shiftKey
+        // With text in the field, the keys belong to the text.
+        if (e.key.toLowerCase() !== "a" || !(e.ctrlKey || e.metaKey) || (q && !e.shiftKey)) return
+        e.preventDefault()
+        all()
+      }}
+    >
+      <CommandInput placeholder="Search repos" aria-label="Search repos" value={q} onValueChange={setQ} />
+      <CommandList className="max-md:max-h-none max-md:overflow-visible">
+        <CommandEmpty>No repo has this name.</CommandEmpty>
+        {shown.length > 0 && (
+          <CommandGroup>
+            <CommandItem value=" all" onSelect={all} data-tip="Select all" data-keys={`${MOD} A`} className="max-md:min-h-11">
+              <Checkbox tabIndex={-1} aria-hidden checked={everything || (shown.some((n) => picked.includes(n)) && "indeterminate")} className="pointer-events-none" />
+              All
+              {picked.length > 0 && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{picked.length} selected</span>}
+            </CommandItem>
+            {shown.map((n) => (
+              <CommandItem
+                key={n}
+                value={n}
+                className="select-none max-md:min-h-11"
+                onSelect={() => {
+                  if (shift.current && anchor.current) onChange([...new Set([...picked, ...between(shown, anchor.current, n)])])
+                  else onChange(toggled(picked, n))
+                  anchor.current = n
+                }}
+              >
+                <Checkbox tabIndex={-1} aria-hidden checked={picked.includes(n)} className="pointer-events-none" />
+                <span className="min-w-0 truncate">{short(n)}</span>
+                <span className="ml-auto max-w-24 shrink-0 truncate text-xs text-muted-foreground">{n.split("/")[0]}</span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+      </CommandList>
+    </Command>
+  )
+}

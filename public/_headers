@@ -1,5 +1,4 @@
 /*
-  X-Robots-Tag: noindex, nofollow
-  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src *; connect-src 'self' https://api.github.com https://avatars.githubusercontent.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+  Referrer-Policy: strict-origin-when-cross-origin
   X-Content-Type-Options: nosniff
-  Referrer-Policy: no-referrer

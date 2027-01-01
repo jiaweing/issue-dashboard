@@ -1,0 +1,286 @@
+import type { Detail, Issue, Repo, State, Tag, Target } from "@/lib/issues"
+
+// Reads any account straight from GitHub, in the browser of the visitor. No server of ours is involved.
+// Without a token GitHub allows 60 questions an hour and 10 searches a minute, so the slow parts are asked rarely.
+
+const API = "https://api.github.com"
+const TOKEN = "issues-token"
+const SNIPPET = 240
+export const readToken = () => localStorage.getItem(TOKEN) ?? ""
+export const saveToken = (token: string) => (token ? localStorage.setItem(TOKEN, token) : localStorage.removeItem(TOKEN))
+
+export class GitHubError extends Error {
+  constructor(
+    readonly kind: "limit" | "token" | "name" | "down",
+    text: string,
+  ) {
+    super(text)
+  }
+}
+
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" })
+let coreLeft = 60
+
+type Ask = { accept?: string; signal?: AbortSignal; query?: string; variables?: unknown }
+// biome-ignore lint/suspicious/noExplicitAny: GitHub's answers are read field by field.
+async function ask(path: string, { accept = "application/vnd.github+json", signal, query, variables }: Ask = {}): Promise<any> {
+  const token = readToken()
+  const limit = AbortSignal.timeout(20_000)
+  let res: Response
+  try {
+    res = await fetch(API + path, {
+      method: query ? "POST" : "GET",
+      headers: { accept, ...(token && { authorization: `Bearer ${token}` }) },
+      body: query && JSON.stringify({ query, variables }),
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
+    })
+  } catch {
+    throw new GitHubError("down", "No connection")
+  }
+  const left = res.headers.get("x-ratelimit-remaining")
+  if (left && res.headers.get("x-ratelimit-resource") === "core") coreLeft = Number(left)
+  if (res.ok) {
+    const body = await res.json()
+    if (query && !body.data) throw new GitHubError("down", "GitHub is not answering")
+    return query ? body.data : body
+  }
+  if (res.status === 401) throw new GitHubError("token", "GitHub refused the token")
+  if (res.status === 429 || (res.status === 403 && (left === "0" || res.headers.has("retry-after")))) {
+    const wait = Number(res.headers.get("retry-after")) * 1000
+    const until = wait ? Date.now() + wait : Number(res.headers.get("x-ratelimit-reset")) * 1000
+    throw new GitHubError("limit", `GitHub's limit opens again at ${clock.format(until || Date.now() + 60_000)}`)
+  }
+  if (res.status === 404 || res.status === 422) throw new GitHubError("name", "Not found on GitHub")
+  throw new GitHubError("down", "GitHub is not answering")
+}
+
+// What somebody types: names, @names or addresses, with any separator between them.
+export function namesIn(text: string) {
+  const names = text
+    .split(/[\s,+]+/)
+    .map((part) => part.replace(/^(https?:\/\/)?(www\.)?github\.com\//i, "").replace(/^@/, "").split("/")[0])
+    .filter((name) => /^[a-z\d][a-z\d-]{0,38}$/i.test(name))
+  return [...new Map(names.map((n) => [n.toLowerCase(), n])).values()].slice(0, 5)
+}
+
+// The names as GitHub writes them. Throws for a name that does not exist.
+export const checkNames = (names: string[]) =>
+  Promise.all(
+    names.map(async (name) => {
+      try {
+        return (await ask(`/users/${name}`)).login as string
+      } catch (e) {
+        throw e instanceof GitHubError && e.kind === "name" ? new GitHubError("name", `There is no ${name} on GitHub`) : e
+      }
+    }),
+  )
+
+type Author = { login: string; avatar_url: string } | null
+type Found = {
+  node_id: string
+  number: number
+  title: string
+  html_url: string
+  repository_url: string
+  state: "open" | "closed"
+  user: Author
+  labels: Tag[]
+  comments: number
+  created_at: string
+  updated_at: string
+  closed_at: string | null
+}
+type Comment = NonNullable<Issue["comment"]>
+
+const pathIn = (url: string | undefined) => /^https:\/\/avatars\.githubusercontent\.com\/([\w/]+)/.exec(url ?? "")?.[1] ?? ""
+const who = (author: Author) => ({ by: author?.login ?? "ghost", avatar: pathIn(author?.avatar_url) })
+const near = (a: string | null, b: string) => !!a && Math.abs(Date.parse(a) - Date.parse(b)) < 5_000
+const cut = (text: string) => {
+  const line = text.replace(/\s+/g, " ").trim() || "Attachment"
+  return line.length > SNIPPET ? `${line.slice(0, SNIPPET)}…` : line
+}
+const tags = (labels: Tag[]) => labels.map((l) => ({ name: l.name, color: l.color }))
+const repoOf = (found: Found) => found.repository_url.slice(`${API}/repos/`.length)
+
+export function readAccounts(names: string[], last: State | null) {
+  const search = (words: string, count = 100, page = 1, sort = "&sort=updated&order=desc") =>
+    ask(`/search/issues?q=${encodeURIComponent(`${names.map((n) => `user:${n}`).join(" ")} ${words}`)}&per_page=${count}&page=${page}${sort}`) as Promise<{ total_count: number; items: Found[] }>
+
+  let repos: Omit<Repo, "opened" | "closed" | "updatedAt">[] = []
+  let inexact = false
+  let reposAt = 0
+  let total: State["total"]
+  let totalAt = 0
+  let newest = ""
+  // Comments that the last visit already knew are not asked again.
+  const comments = new Map<string, { at: string; comment: Comment | null }>()
+  for (const i of [...(last?.updates ?? []), ...(last?.closed ?? [])]) if (i.comment !== undefined) comments.set(i.url, { at: i.updatedAt, comment: i.comment })
+
+  async function readRepos() {
+    const found: typeof repos = []
+    if (readToken()) {
+      for (const login of names) {
+        let after: string | null = null
+        do {
+          const { repositoryOwner } = await ask("/graphql", {
+            query: `query($login: String!, $after: String) { repositoryOwner(login: $login) { repositories(first: 100, after: $after, isArchived: false, ownerAffiliations: [OWNER]) {
+              pageInfo { hasNextPage endCursor } nodes { nameWithOwner url isPrivate hasIssuesEnabled issues(states: OPEN) { totalCount } } } } }`,
+            variables: { login, after },
+          })
+          const page = repositoryOwner?.repositories
+          for (const r of page?.nodes ?? []) if (r?.hasIssuesEnabled) found.push({ name: r.nameWithOwner, url: r.url, isPrivate: r.isPrivate, open: r.issues.totalCount })
+          after = page?.pageInfo.hasNextPage ? page.pageInfo.endCursor : null
+        } while (after)
+      }
+      inexact = false
+    } else {
+      for (const name of names) {
+        for (let page = 1; page <= 2; page++) {
+          const list = await ask(`/users/${name}/repos?per_page=100&sort=updated&page=${page}`)
+          for (const r of list) if (r.has_issues && !r.archived) found.push({ name: r.full_name, url: r.html_url, isPrivate: r.private, open: r.open_issues_count })
+          if (list.length < 100) break
+        }
+      }
+      // GitHub counts pull requests as issues here, so they are taken off again.
+      const pulls: Found[] = []
+      let all = 0
+      for (let page = 1; page <= 3; page++) {
+        const part = await search("is:pr is:open", 100, page)
+        all = part.total_count
+        pulls.push(...part.items)
+        if (part.items.length < 100) break
+      }
+      inexact = all > pulls.length
+      if (!inexact) for (const p of pulls) {
+        const repo = found.find((r) => r.name === repoOf(p))
+        if (repo) repo.open = Math.max(0, repo.open - 1)
+      }
+    }
+    repos = found
+    reposAt = Date.now()
+  }
+
+  async function readTotal(since: string) {
+    const count = (words: string) => search(words, 1, 1, "").then((r) => r.total_count)
+    const [open, opened, closed] = await Promise.all([count("is:issue is:open"), count(`is:issue created:>=${since}`), count(`is:issue closed:>=${since}`)])
+    total = { open, opened, closed }
+    totalAt = Date.now()
+  }
+
+  async function readComments(found: Found[]) {
+    const wanted = found.filter((i) => i.comments > 0 && comments.get(i.html_url)?.at !== i.updated_at)
+    if (!wanted.length) return
+    if (readToken()) {
+      for (let at = 0; at < wanted.length; at += 100) {
+        const part = wanted.slice(at, at + 100)
+        const { nodes } = await ask("/graphql", {
+          query: `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Issue { url comments(last: 1) { nodes { author { login avatar_url: avatarUrl } createdAt bodyText } } } } }`,
+          variables: { ids: part.map((i) => i.node_id) },
+        })
+        part.forEach((i, n) => {
+          const c = nodes[n]?.comments?.nodes[0]
+          comments.set(i.html_url, { at: i.updated_at, comment: c ? { ...who(c.author), at: c.createdAt, text: cut(c.bodyText) } : null })
+        })
+      }
+      return
+    }
+    // One question brings the newest 100 comments of a repo, so the busiest repos go first.
+    const perRepo = new Map<string, Found[]>()
+    for (const i of wanted) perRepo.set(repoOf(i), [...(perRepo.get(repoOf(i)) ?? []), i])
+    const busiest = [...perRepo].sort((a, b) => b[1].length - a[1].length).slice(0, 3)
+    for (const [repo, issues] of busiest) {
+      // The rest is for the issues that somebody opens.
+      if (coreLeft < 25) return
+      const list = await ask(`/repos/${repo}/issues/comments?sort=created&direction=desc&per_page=100`, { accept: "application/vnd.github.text+json" })
+      const first = new Map<number, Comment>()
+      for (const c of list) {
+        const number = Number(c.issue_url.split("/").pop())
+        if (!first.has(number)) first.set(number, { ...who(c.user), at: c.created_at, text: cut(c.body_text ?? "") })
+      }
+      for (const i of issues) comments.set(i.html_url, { at: i.updated_at, comment: first.get(i.number) ?? comments.get(i.html_url)?.comment ?? null })
+    }
+  }
+
+  return async function look(): Promise<State> {
+    const token = !!readToken()
+    const midnight = new Date().setHours(0, 0, 0, 0)
+    const since = `${new Date(midnight).toISOString().slice(0, 19)}Z`
+    const [updated, closed] = await Promise.all([search("is:issue"), search("is:issue is:closed")])
+    const change = `${updated.items[0]?.html_url} ${updated.items[0]?.state} ${updated.total_count}`
+    const old = Date.now() - reposAt
+    // The first look needs everything. Later ones go on with what there is.
+    if (!reposAt) await readRepos()
+    else if (old > (token ? 300_000 : 600_000) || (change !== newest && old > 60_000 && (token || coreLeft > 20))) await readRepos().catch(() => {})
+    newest = change
+    if (Date.now() - totalAt > (token ? 60_000 : 120_000)) await readTotal(since).catch(() => {})
+    const all = [...updated.items, ...closed.items]
+    await readComments([...new Map(all.map((i) => [i.html_url, i])).values()]).catch(() => {})
+
+    const toIssue = (i: Found): Issue => ({
+      repo: repoOf(i),
+      number: i.number,
+      title: i.title,
+      url: i.html_url,
+      state: i.state === "open" ? "OPEN" : "CLOSED",
+      what: i.state === "closed" && near(i.closed_at, i.updated_at) ? "closed" : near(i.created_at, i.updated_at) ? "opened" : "updated",
+      updatedAt: i.updated_at,
+      closedAt: i.closed_at,
+      ...who(i.user),
+      labels: tags(i.labels),
+      comments: i.comments,
+      comment: comments.get(i.html_url)?.comment ?? null,
+    })
+    const today = (time: string | null) => !!time && Date.parse(time) >= midnight
+    const inRepo = (list: Found[], name: string) => list.filter((i) => repoOf(i) === name)
+    const known = new Set(repos.map((r) => r.name))
+    const missing = [...new Set(all.map(repoOf))].filter((name) => !known.has(name)).map((name) => ({ name, url: `https://github.com/${name}`, isPrivate: false, open: inRepo(updated.items, name).filter((i) => i.state === "open").length }))
+    return {
+      repos: [...repos, ...missing]
+        .map((r) => {
+          const own = inRepo(updated.items, r.name)
+          return { ...r, updatedAt: own[0]?.updated_at ?? "", opened: own.filter((i) => today(i.created_at)).length, closed: inRepo(closed.items, r.name).filter((i) => today(i.closed_at)).length }
+        })
+        .filter((r) => r.open || r.updatedAt),
+      updates: updated.items.map(toIssue),
+      closed: closed.items.map(toIssue).sort((a, b) => b.closedAt!.localeCompare(a.closedAt!)),
+      total,
+      note: inexact ? "The numbers per repo include pull requests. A token makes them exact." : undefined,
+    }
+  }
+}
+
+const PAGE = 30
+
+// One issue with its newest comments, or with the older page that `before` names.
+export async function readIssue({ repo, number }: Target, before: string | undefined, signal?: AbortSignal): Promise<Detail> {
+  const full = { accept: "application/vnd.github.full+json", signal }
+  const path = `/repos/${repo}/issues/${number}`
+  const readPage = async (page: number): Promise<Detail["comments"]> =>
+    (await ask(`${path}/comments?per_page=${PAGE}&page=${page}`, full)).map((c: { node_id: string; user: Author; created_at: string; html_url: string; body_html?: string }) => ({
+      id: c.node_id,
+      ...who(c.user),
+      at: c.created_at,
+      url: c.html_url,
+      html: c.body_html ?? "",
+    }))
+  const olderThan = (page: number) => (page > 1 ? String(page - 1) : null)
+  if (before) {
+    const page = Number(before)
+    return { title: "", url: "", state: "OPEN", by: "", createdAt: "", closedAt: null, html: "", labels: [], total: 0, before: olderThan(page), comments: await readPage(page) }
+  }
+  const issue = await ask(path, full)
+  const page = Math.max(1, Math.ceil(issue.comments / PAGE))
+  return {
+    title: issue.title,
+    url: issue.html_url,
+    state: issue.state === "open" ? "OPEN" : "CLOSED",
+    ...who(issue.user),
+    createdAt: issue.created_at,
+    closedAt: issue.closed_at,
+    html: issue.body_html ?? "",
+    labels: tags(issue.labels),
+    total: issue.comments,
+    before: olderThan(page),
+    comments: issue.comments ? await readPage(page) : [],
+  }
+}

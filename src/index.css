@@ -52,6 +52,15 @@
   --closed: oklch(0.72 0.15 293);
 }
 
+.black {
+  --background: oklch(0 0 0);
+  --card: oklch(0.14 0 0);
+  --popover: oklch(0.17 0 0);
+  --secondary: oklch(0.21 0 0);
+  --muted: oklch(0.21 0 0);
+  --accent: oklch(0.25 0 0);
+}
+
 @theme inline {
   --font-sans: system-ui, sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
@@ -78,13 +87,27 @@
   --color-ring: var(--ring);
   --color-open: var(--open);
   --color-closed: var(--closed);
-  --animate-fresh: fresh 4s ease-out;
 
   @keyframes fresh {
-    from {
-      background-color: color-mix(in oklab, var(--closed) 25%, transparent);
+    from,
+    60% {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
     }
   }
+}
+
+/* The colour behind a row that just changed. Colour and time come from the settings. */
+@utility fresh {
+  background-color: color-mix(in oklab, var(--fresh) 25%, transparent);
+  animation: fresh var(--fresh-for, 4s) ease-out both;
+}
+
+/* Leaves room for the state dot on the corner of a picture. */
+@utility cut-corner {
+  mask: radial-gradient(circle at calc(100% - 4px) calc(100% - 4px), transparent 6px, #000 6.5px);
 }
 
 @layer base {
@@ -92,6 +115,10 @@
     @apply border-border outline-ring/50;
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
+  }
+  html {
+    /* The page has its own pull to refresh. */
+    overscroll-behavior-y: contain;
   }
   body {
     @apply bg-background text-foreground antialiased;
@@ -164,6 +191,9 @@
     }
     :is(img, video) {
       @apply inline-block h-auto max-w-full rounded-md;
+    }
+    img {
+      @apply cursor-zoom-in;
     }
     hr {
       @apply my-5 border-0;

@@ -6,8 +6,7 @@ import { DurableObject } from "cloudflare:workers"
 const WATCH_MS = 45_000
 const KEEP_MS = 60_000
 const ANSWER_MS = 20_000
-const PUBLIC_PER_MINUTE = 20
-const PAGE = /^\/(updates|closed|[\w.-]+\/[\w.-]+\/\d+)$/
+const PUBLIC_PER_MINUTE = 40
 
 export class Board extends DurableObject {
   constructor(ctx, env) {
@@ -162,7 +161,14 @@ export default {
       if (req.headers.get("upgrade") !== "websocket") return json({ ok: false }, { status: 426 })
       return board.fetch(req)
     }
-    if (PAGE.test(url.pathname)) return env.ASSETS.fetch(new Request(new URL("/", url), req))
+    if (url.pathname === "/manifest.webmanifest") {
+      const manifest = await (await env.ASSETS.fetch(new Request(url))).json()
+      // An app from Safari starts without the cookies of Safari, so it unlocks itself on its first start.
+      const isSafari = /Safari/.test(req.headers.get("user-agent") ?? "") && !/Chrome|Chromium|Android/.test(req.headers.get("user-agent") ?? "")
+      if (isSafari && (await seesAll())) manifest.start_url = `/#key=${env.VIEW_KEY}`
+      return json(manifest, { headers: { "content-type": "application/manifest+json" } })
+    }
+    if (url.pathname.startsWith("/api/")) return json({ ok: false }, { status: 404 })
     return env.ASSETS.fetch(req)
   },
 }

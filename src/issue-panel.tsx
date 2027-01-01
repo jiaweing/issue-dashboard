@@ -1,15 +1,20 @@
 import DOMPurify from "dompurify"
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon, ExternalLinkIcon, LinkIcon, Maximize2Icon, Minimize2Icon, XIcon } from "lucide-react"
-import { memo, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon, ExternalLinkIcon, LinkIcon, XIcon } from "lucide-react"
+import { createContext, memo, type ReactNode, use, useEffect, useMemo, useRef, useState } from "react"
 import { Skeleton } from "skullet/react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
+import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
+import { ResizableGrip } from "@/components/ui/resizable"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { ago, type Detail, isPlainClick, type Issue, short, type Tag, type Target } from "@/lib/issues"
+import { readDetail } from "@/lib/source"
+import { useSwipe } from "@/lib/touch"
 import { cn } from "@/lib/utils"
+import { usePhone } from "@/lib/view"
+import { openPicture, Pictures, usePictures, type Viewer } from "@/pictures"
+import { Avatar } from "@/tip"
 
-const PHONE = "(max-width: 767px)"
 const ISSUE_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)(?:#.*)?$/
 
 const sample: Detail = {
@@ -34,26 +39,12 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
 const clean = (html: string) =>
   DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "button"], FORBID_ATTR: ["style", "id", "name"] })
 
-function usePhone() {
-  return useSyncExternalStore(
-    (changed) => {
-      const query = matchMedia(PHONE)
-      query.addEventListener("change", changed)
-      return () => query.removeEventListener("change", changed)
-    },
-    () => matchMedia(PHONE).matches,
-  )
-}
+const known = new Map<string, { detail: Detail; at: string | undefined; loaded: number }>()
+// The links to private pictures stop working after five minutes.
+const KEEP_MS = 4 * 60_000
 
-const known = new Map<string, Detail>()
-
-async function load({ repo, number }: Target, more: { at?: string; before?: string }, signal?: AbortSignal): Promise<Detail> {
-  const query = new URLSearchParams({ repo, number: String(number), ...more })
-  const limit = AbortSignal.timeout(30_000)
-  const res = await fetch(`/api/issue?${query}`, { signal: signal ? AbortSignal.any([signal, limit]) : limit })
-  if (!res.ok) throw new Error(res.status === 404 ? "This issue is not available here." : "The issue could not be loaded.")
-  return res.json()
-}
+// The board on screen: it decides where an issue is read from.
+export const BoardName = createContext("")
 
 // A refresh brings the newest comments. Older ones that are already on screen stay.
 function join(old: Detail | undefined, next: Detail): Detail {
@@ -63,7 +54,8 @@ function join(old: Detail | undefined, next: Detail): Detail {
 }
 
 // `at` is the last change that the list knows, so an open issue follows along.
-function useDetail(target: Target | null, at: string | undefined) {
+export function useDetail(target: Target | null, at: string | undefined) {
+  const board = use(BoardName)
   const key = target ? `${target.repo}/${target.number}` : ""
   const [, render] = useState(0)
   const [failed, setFailed] = useState<string | null>(null)
@@ -71,12 +63,13 @@ function useDetail(target: Target | null, at: string | undefined) {
   const [loadingMore, setLoadingMore] = useState(false)
 
   useEffect(() => {
-    if (!target) return
-    const stop = new AbortController()
     setFailed(null)
-    load(target, at ? { at } : {}, stop.signal).then(
+    const have = known.get(key)
+    if (!target || (have && have.at === at && Date.now() - have.loaded < KEEP_MS)) return
+    const stop = new AbortController()
+    readDetail(target, at ? { at } : {}, board, stop.signal).then(
       (next) => {
-        known.set(key, join(known.get(key), next))
+        known.set(key, { detail: join(known.get(key)?.detail, next), at, loaded: Date.now() })
         render((n) => n + 1)
       },
       (e) => {
@@ -84,16 +77,16 @@ function useDetail(target: Target | null, at: string | undefined) {
       },
     )
     return () => stop.abort()
-  }, [key, at, tries])
+  }, [key, at, tries, board])
 
-  const detail = known.get(key) ?? null
+  const detail = known.get(key)?.detail ?? null
   async function more() {
     if (!target || !detail?.before) return
     setLoadingMore(true)
     try {
-      const older = await load(target, { before: detail.before })
-      const now = known.get(key) ?? detail
-      known.set(key, { ...now, comments: [...older.comments, ...now.comments], before: older.before })
+      const older = await readDetail(target, { before: detail.before }, board)
+      const now = known.get(key)
+      if (now) known.set(key, { ...now, detail: { ...now.detail, comments: [...older.comments, ...now.detail.comments], before: older.before } })
     } catch {
       // The button stays, so it can be pressed again.
     }
@@ -102,13 +95,16 @@ function useDetail(target: Target | null, at: string | undefined) {
   return { detail, failed: detail ? null : failed, retry: () => setTries((n) => n + 1), more, loadingMore }
 }
 
-const Html = memo(function Html({ html, repos, onOpen }: { html: string; repos: Set<string>; onOpen: (t: Target) => void }) {
+export const Html = memo(function Html({ html, repos, onOpen }: { html: string; repos: Set<string>; onOpen: (t: Target) => void }) {
   const safe = useMemo(() => ({ __html: clean(html) }), [html])
+  const viewer = usePictures()
   return (
     <div
       className="prose-issue"
       onClick={(e) => {
-        const link = (e.target as Element).closest("a")
+        const at = e.target as Element
+        if (isPlainClick(e) && openPicture(at, at.closest("[data-pictures]") ?? e.currentTarget, viewer)) return e.preventDefault()
+        const link = at.closest("a")
         const found = link && isPlainClick(e) && ISSUE_URL.exec(link.href)
         if (!found || !repos.has(found[1])) return
         e.preventDefault()
@@ -141,7 +137,7 @@ function CopyLink() {
     return () => clearTimeout(timer)
   }, [copied])
   return (
-    <Button variant="ghost" size="icon" className="max-md:size-11" aria-label={copied ? "Link copied" : "Copy link"} title="Copy link" onClick={() => navigator.clipboard.writeText(location.href).then(() => setCopied(true), () => {})}>
+    <Button variant="ghost" size="icon" className="max-md:size-11" aria-label={copied ? "Link copied" : "Copy link"} data-tip={copied ? "Copied" : "Copy link"} onClick={() => navigator.clipboard.writeText(location.href).then(() => setCopied(true), () => {})}>
       {copied ? <CheckIcon /> : <LinkIcon />}
     </Button>
   )
@@ -158,10 +154,50 @@ type Props = {
   onClose: () => void
 }
 
+const WIDTH = 736
+const fit = (width: number) => Math.round(Math.min(Math.max(width, 380), innerWidth * 0.95))
+
+// Drag the left edge of the panel. A double click brings the first width back.
+function Edge({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
+  const [drag, setDrag] = useState(false)
+  const keys: Record<string, number> = { ArrowLeft: 40, ArrowRight: -40 }
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Width of the issue"
+      aria-valuenow={width}
+      aria-valuemin={380}
+      tabIndex={0}
+      data-tip="Drag to resize"
+      className="group/edge absolute inset-y-0 left-0 z-10 flex w-4 cursor-col-resize touch-none items-center justify-center outline-none"
+      onPointerDown={(e) => {
+        if (e.button) return
+        e.currentTarget.setPointerCapture(e.pointerId)
+        setDrag(true)
+      }}
+      onPointerMove={(e) => drag && onWidth(innerWidth - e.clientX)}
+      onPointerUp={() => setDrag(false)}
+      onPointerCancel={() => setDrag(false)}
+      onDoubleClick={() => onWidth(WIDTH)}
+      onKeyDown={(e) => {
+        if (!keys[e.key]) return
+        e.preventDefault()
+        onWidth(width + keys[e.key])
+      }}
+    >
+      <ResizableGrip className={cn("group-hover/edge:h-12 group-hover/edge:bg-foreground/40 group-focus-visible/edge:bg-ring", drag && "h-12 bg-foreground/60")} />
+    </div>
+  )
+}
+
 export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, onClose }: Props) {
   const phone = usePhone()
-  const [tall, setTall] = useState(false)
+  const [width, setWidth] = useState(() => Number(localStorage.getItem("issues-panel-width")) || WIDTH)
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  const viewer = useRef<Viewer>(null)
   const text = useRef<HTMLDivElement>(null)
+  useEffect(() => localStorage.setItem("issues-panel-width", String(width)), [width])
   // Keeps the last issue on screen while the panel slides away.
   const [last, setLast] = useState<{ target: Target; issue: Issue | undefined } | null>(null)
   if (target && (last?.target !== target || last.issue !== issue)) setLast({ target, issue })
@@ -171,7 +207,7 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   useEffect(() => {
     if (!target) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.ctrlKey || e.metaKey || e.altKey || viewer.current?.isOpen() || (e.target as Element).closest("input")) return
       const to = e.key === "j" ? next : e.key === "k" ? prev : undefined
       if (to) onStep(to)
     }
@@ -180,6 +216,10 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   })
 
   useEffect(() => text.current?.scrollTo(0, 0), [target])
+  const swipe = useSwipe((step) => {
+    const to = step > 0 ? next : prev
+    if (to && !viewer.current?.isOpen()) onStep(to)
+  })
 
   if (!shown) return null
   const { repo, number } = shown.target
@@ -189,34 +229,30 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   const Title = phone ? DrawerTitle : SheetTitle
 
   const content: ReactNode = (
-    <>
-      <div className="flex shrink-0 items-center gap-1 px-4 pt-2 md:px-6 md:pt-4">
+    <Pictures host={host} ref={viewer}>
+      <div className="flex shrink-0 items-center gap-1 px-4 md:px-6 md:pt-4">
         <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
           {short(repo)} #{number}
         </span>
-        <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Previous issue" title="Previous (K)" disabled={!prev} onClick={() => prev && onStep(prev)}>
+        <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Previous issue" data-tip="Previous" data-keys="K" disabled={!prev} onClick={() => prev && onStep(prev)}>
           <ChevronUpIcon />
         </Button>
-        <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Next issue" title="Next (J)" disabled={!next} onClick={() => next && onStep(next)}>
+        <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Next issue" data-tip="Next" data-keys="J" disabled={!next} onClick={() => next && onStep(next)}>
           <ChevronDownIcon />
         </Button>
         <CopyLink />
         <Button variant="ghost" size="icon" className="max-md:size-11" asChild>
-          <a href={url} target="_blank" rel="noopener noreferrer" aria-label="Open on GitHub" title="Open on GitHub">
+          <a href={url} target="_blank" rel="noopener noreferrer" aria-label="Open on GitHub" data-tip="Open on GitHub">
             <ExternalLinkIcon />
           </a>
         </Button>
-        {phone ? (
-          <Button variant="ghost" size="icon" className="size-11" aria-label={tall ? "Make smaller" : "Make taller"} onClick={() => setTall(!tall)}>
-            {tall ? <Minimize2Icon /> : <Maximize2Icon />}
-          </Button>
-        ) : (
-          <Button variant="ghost" size="icon" aria-label="Close" title="Close (Esc)" onClick={onClose}>
+        {!phone && (
+          <Button variant="ghost" size="icon" aria-label="Close" data-tip="Close" data-keys="Esc" onClick={onClose}>
             <XIcon />
           </Button>
         )}
       </div>
-      <div ref={text} tabIndex={-1} className="min-h-0 outline-none flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 pt-2 pb-10 md:px-6">
+      <DrawerBody ref={text} tabIndex={-1} data-pictures="" {...(phone && swipe)} className="space-y-6 px-4 pt-2 pb-10 outline-none md:px-6">
         <div className="space-y-3">
           <Title className="text-xl leading-snug wrap-anywhere">{title}</Title>
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -227,7 +263,8 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
               </Badge>
             )}
             {detail && (
-              <span title={new Date(detail.createdAt).toLocaleString()}>
+              <span className="inline-flex items-center gap-2" data-time={detail.createdAt}>
+                <Avatar login={detail.by} path={detail.avatar} size={24} />
                 {detail.by} opened it {ago(detail.createdAt)} ago
               </span>
             )}
@@ -253,9 +290,10 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
                     </h3>
                     {d.comments.toReversed().map((c) => (
                       <article key={c.id} className="space-y-2 rounded-lg bg-muted/50 p-4">
-                        <p className="flex justify-between gap-3 text-xs text-muted-foreground">
-                          <span className="font-medium text-foreground">{c.by}</span>
-                          <a href={c.url} target="_blank" rel="noopener noreferrer" title={new Date(c.at).toLocaleString()} className="rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                          <Avatar login={c.by} path={c.avatar} size={24} />
+                          <span className="min-w-0 flex-1 truncate font-medium text-foreground">{c.by}</span>
+                          <a href={c.url} target="_blank" rel="noopener noreferrer" data-time={c.at} className="rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50">
                             {ago(c.at)}
                           </a>
                         </p>
@@ -273,28 +311,38 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
             )}
           </Skeleton>
         )}
-      </div>
-    </>
+      </DrawerBody>
+    </Pictures>
   )
 
+  // Escape closes an open picture first, then the issue.
+  const onEscapeKeyDown = (e: KeyboardEvent) => {
+    if (!viewer.current?.isOpen()) return
+    e.preventDefault()
+    viewer.current.close()
+  }
   const onOpenChange = (open: boolean) => !open && onClose()
   return phone ? (
     <Drawer open={!!target} onOpenChange={onOpenChange}>
-      <DrawerContent aria-describedby={undefined} className={cn("outline-none data-[vaul-drawer-direction=bottom]:max-h-none", tall ? "h-[92dvh]" : "h-[55dvh]")}>
+      <DrawerContent ref={setHost} onEscapeKeyDown={onEscapeKeyDown} aria-describedby={undefined} className="data-viewer:transform-none! data-viewer:will-change-auto">
         {content}
       </DrawerContent>
     </Drawer>
   ) : (
     <Sheet open={!!target} onOpenChange={onOpenChange}>
       <SheetContent
+        ref={setHost}
         aria-describedby={undefined}
-        className="w-[min(46rem,90vw)]"
+        className="w-auto max-w-[95vw]"
+        style={{ width }}
+        onEscapeKeyDown={onEscapeKeyDown}
         onOpenAutoFocus={(e) => {
           // The text gets the focus, so the arrow keys scroll it.
           e.preventDefault()
           text.current?.focus()
         }}
       >
+        <Edge width={width} onWidth={(w) => setWidth(fit(w))} />
         {content}
       </SheetContent>
     </Sheet>

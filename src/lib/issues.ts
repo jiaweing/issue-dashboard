@@ -9,11 +9,14 @@ export type Issue = {
   what: "opened" | "closed" | "updated"
   updatedAt: string
   closedAt: string | null
+  by?: string
+  avatar?: string
   labels?: Tag[]
   comments?: number
-  comment?: { by: string; at: string; text: string } | null
+  comment?: { by: string; avatar?: string; at: string; text: string } | null
 }
-export type State = { repos: Repo[]; updates: Issue[]; closed: Issue[] }
+// `total` is there when the lists do not hold every repo and issue.
+export type State = { repos: Repo[]; updates: Issue[]; closed: Issue[]; total?: { open: number; opened: number; closed: number }; note?: string }
 export type Answer = { at: string | null; error: string | null; v: string; phone?: string; state?: State }
 
 // One issue as the panel shows it. Comments run from old to new; `before` asks for older ones.
@@ -22,13 +25,14 @@ export type Detail = {
   url: string
   state: "OPEN" | "CLOSED"
   by: string
+  avatar?: string
   createdAt: string
   closedAt: string | null
   html: string
   labels: Tag[]
   total: number
   before: string | null
-  comments: { id: string; by: string; at: string; url: string; html: string }[]
+  comments: { id: string; by: string; avatar?: string; at: string; url: string; html: string }[]
 }
 export type Target = { repo: string; number: number }
 
@@ -40,6 +44,10 @@ export function ago(iso: string | null) {
 }
 export const short = (name: string) => name.split("/")[1] ?? name
 
-// Ctrl-click and middle-click keep opening a new tab.
+export const keyOf = (i: Target) => `${i.repo}#${i.number}`
+export const pathOf = (i: Target) => `/${i.repo}/${i.number}`
+export const sameIssue = (a: Target | null | undefined, b: Target | null | undefined) => !!a && !!b && a.repo === b.repo && a.number === b.number
+
+// Other clicks select, or open a new tab.
 export const isPlainClick = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }) =>
   e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey

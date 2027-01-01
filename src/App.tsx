@@ -1,384 +1,102 @@
-import { AlignJustifyIcon, CheckIcon, ExternalLinkIcon, LayoutGridIcon, ListIcon, LockIcon, MessageSquareIcon, MoonIcon, Rows2Icon, SearchIcon, SlidersHorizontalIcon, SmartphoneIcon, SunIcon, XIcon } from "lucide-react"
-import { QRCodeSVG } from "qrcode.react"
+import { Columns3Icon, CopyIcon, LinkIcon, ListFilterIcon, LoaderCircleIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react"
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { Skeleton } from "skullet/react"
+import { Change, IssueItem, IssueMenu, keysIn, LIST_LOOK, linesOf, linksOf, RepoMenu, RepoPicker, RepoRow, Rows, toggled, usePicks } from "@/board"
+import { CommandMenu } from "@/command-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer"
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { Kbd } from "@/components/ui/kbd"
 import { Label } from "@/components/ui/label"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { IssuePanel, Tags } from "@/issue-panel"
-import { ago, type Answer, type Issue, isPlainClick, type Repo, short, type State, type Target } from "@/lib/issues"
+import { BoardName, IssuePanel } from "@/issue-panel"
+import { useInstall } from "@/lib/install"
+import { type Issue, keyOf, pathOf, sameIssue, short, type State, type Target } from "@/lib/issues"
+import { freshKey, useIssues } from "@/lib/source"
+import { usePull, useSwipe } from "@/lib/touch"
 import { cn } from "@/lib/utils"
+import { BOARD, type Board, DEFAULTS, issuesOf, KINDS, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadView, MOD, repoOf, SORTS, titleOf, usePhone, useWide, type View } from "@/lib/view"
+import { Panels } from "@/panels"
+import { BoardForm, Boards, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
+import { Peek } from "@/peek"
+import { Pictures } from "@/pictures"
+import { Tips } from "@/tip"
 
-const REFRESH_MS = 10_000
 const SHOWN = 80
-
-const SORTS = { open: "Most open", updatedAt: "Latest activity", opened: "Most opened today", closed: "Most closed today", name: "Name" }
-const KINDS = { all: "All updates", opened: "Only opened", OPEN: "Only still open", closed: "Only closed" }
-const LAYOUTS = { list: "List", cards: "Cards", grid: "Grid", compact: "Compact" }
-const LAYOUT_ICONS = { list: ListIcon, cards: Rows2Icon, grid: LayoutGridIcon, compact: AlignJustifyIcon }
-const DEFAULTS = {
-  q: "",
-  repo: "all",
-  kind: "all" as keyof typeof KINDS,
-  sort: "open" as keyof typeof SORTS,
-  hasOpen: true,
-  today: false,
-  layout: "list" as keyof typeof LAYOUTS,
-  comments: true,
-}
-type View = typeof DEFAULTS
-
-const PAGES = { repos: "/", updates: "/updates", closed: "/closed" }
+const PAGES = { repos: "", updates: "/updates", closed: "/closed" }
 type Page = keyof typeof PAGES
-type Route = { page: Page; target: Target | null; from: "updates" | "closed" }
+const pages = Object.keys(PAGES) as Page[]
+// `from` is the panel behind the open issue. Its rows are the previous and the next issue.
+type Route = { board: string; page: Page; target: Target | null; from: string }
+
+const START = "issues-board"
+const startBoard = () => localStorage.getItem(START) ?? import.meta.env.VITE_ACCOUNTS ?? ""
+const pathFor = (board: string, page: Page) => (board ? `/@${board}` : "") + PAGES[page] || "/"
 
 // An open issue has its own address. The history entry remembers the list behind it and how far back that is.
 function routeNow(): Route {
+  const list = /^(?:\/@([\w+-]+))?(?:\/(updates|closed))?\/?$/.exec(location.pathname)
   const found = /^\/([\w.-]+\/[\w.-]+)\/(\d+)$/.exec(location.pathname)
-  const page = (Object.keys(PAGES) as Page[]).find((p) => PAGES[p] === location.pathname) ?? history.state?.page ?? (found ? "updates" : "repos")
-  return { page, target: found && { repo: found[1], number: Number(found[2]) }, from: history.state?.from ?? (page === "closed" ? "closed" : "updates") }
+  const page: Page = list ? ((list[2] as Page) ?? "repos") : (history.state?.page ?? (found ? "updates" : "repos"))
+  return {
+    board: list ? (list[1] ?? "") : (history.state?.board ?? startBoard()),
+    page,
+    target: found && { repo: found[1], number: Number(found[2]) },
+    from: history.state?.from ?? (page === "closed" ? "closed" : "updates"),
+  }
 }
-// A shared issue link gets the list behind it, so Back and Close lead there.
 function firstRoute(): Route {
+  // The private link belongs to the site's own board.
+  if (location.hash.startsWith("#key=")) localStorage.removeItem(START)
   const route = routeNow()
+  const own = startBoard()
+  if (!route.board && own && !route.target) {
+    history.replaceState(null, "", pathFor(own, route.page))
+    return { ...route, board: own }
+  }
+  // A shared issue link gets the list behind it, so Back and Close lead there.
   if (route.target && !history.state?.depth) {
     const address = location.pathname + location.hash
-    history.replaceState(null, "", PAGES.updates)
-    history.pushState({ page: "updates", from: "updates", depth: 1 }, "", address)
+    history.replaceState(null, "", pathFor(route.board, "updates"))
+    history.pushState({ board: route.board, page: "updates", from: "updates", depth: 1 }, "", address)
   }
   return route
 }
 
+const someday = new Date().toISOString()
+const sampleIssue = (i: number): Issue => ({ repo: "owner/repository", number: 1000 + i, title: "A short line that says what the issue is about", url: `#${i}`, state: "OPEN", what: "opened", updatedAt: someday, closedAt: someday, comments: 2 })
 const sample: State = {
   repos: Array.from({ length: 12 }, (_, i) => ({ name: `owner/repository-${i}`, url: `#r${i}`, isPrivate: false, open: 120, updatedAt: "", opened: 4, closed: 9 })),
-  updates: Array.from({ length: 12 }, (_, i) => ({ repo: "owner/repository", number: 1000 + i, title: "A short line that says what the issue is about", url: `#u${i}`, state: "OPEN", what: "opened", updatedAt: new Date().toISOString(), closedAt: null, comments: 2 })),
-  closed: Array.from({ length: 12 }, (_, i) => ({ repo: "owner/repository", number: 1000 + i, title: "A short line that says what the issue is about", url: `#c${i}`, state: "CLOSED", what: "closed", updatedAt: new Date().toISOString(), closedAt: new Date().toISOString() })),
+  updates: Array.from({ length: 12 }, (_, i) => sampleIssue(i)),
+  closed: Array.from({ length: 12 }, (_, i) => sampleIssue(i)),
 }
 
-const keyOf = (i: Issue, time: string | null) => `${i.url} ${time}`
-
-function loadView(): View {
-  try {
-    const view = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("issues-view") ?? "{}") }
-    if (!(view.kind in KINDS)) view.kind = DEFAULTS.kind
-    if (!(view.sort in SORTS)) view.sort = DEFAULTS.sort
-    if (!(view.layout in LAYOUTS)) view.layout = DEFAULTS.layout
-    return view
-  } catch {
-    return DEFAULTS
-  }
-}
-
-// Asks every 10 seconds while the page is on screen. Unchanged numbers are not sent again.
-function useIssues() {
-  const [answer, setAnswer] = useState<Answer | null>(null)
-  const [state, setState] = useState<State | null>(null)
-  const [fresh, setFresh] = useState<Set<string>>(new Set())
-  const [offline, setOffline] = useState(false)
-  const [, tick] = useState(0)
-  const shownSince = useRef(Date.now())
-
-  useEffect(() => {
-    let timer = 0
-    let stopped = false
-    let version = ""
-    let known: Set<string> | null = null
-
-    async function unlock() {
-      const key = /^#key=(.+)$/.exec(location.hash)?.[1]
-      if (!key) return
-      history.replaceState(history.state, "", location.pathname)
-      await fetch("/api/unlock", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key }) })
-    }
-    async function ask() {
-      clearTimeout(timer)
-      if (stopped || document.hidden) return
-      try {
-        const res = await fetch(`/api/state?v=${encodeURIComponent(version)}`, { signal: AbortSignal.timeout(15_000) })
-        if (!res.ok) throw new Error(String(res.status))
-        const next: Answer = await res.json()
-        if (stopped) return
-        setAnswer(next)
-        setOffline(false)
-        if (next.state) {
-          const keys = new Set([
-            ...next.state.repos.map((r) => `${r.name} ${r.open}`),
-            ...next.state.updates.map((i) => keyOf(i, i.updatedAt)),
-            ...next.state.closed.map((i) => `closed ${keyOf(i, i.closedAt)}`),
-          ])
-          const before = known
-          setFresh(before ? new Set([...keys].filter((k) => !before.has(k))) : new Set())
-          known = keys
-          version = next.v
-          setState(next.state)
-        }
-      } catch {
-        if (!stopped) setOffline(true)
-      }
-      tick((n) => n + 1)
-      clearTimeout(timer)
-      timer = window.setTimeout(ask, REFRESH_MS)
-    }
-    const onShow = () => {
-      if (document.hidden) return
-      shownSince.current = Date.now()
-      ask()
-    }
-    document.addEventListener("visibilitychange", onShow)
-    unlock().catch(() => {}).then(ask)
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-      document.removeEventListener("visibilitychange", onShow)
-    }
-  }, [])
-
-  const late = !answer?.at || Date.now() - Date.parse(answer.at) > 75_000
-  const justOpened = Date.now() - shownSince.current < 45_000
-  const status = offline
-    ? { text: "No connection", bad: true }
-    : !answer
-      ? { text: "Connecting", bad: false }
-      : answer.error
-        ? { text: "GitHub is not answering", bad: true }
-        : late
-          ? justOpened
-            ? { text: "Updating", bad: false }
-            : { text: answer.at ? `Last update ${ago(answer.at)} ago` : "No data yet", bad: true }
-          : { text: "Live", bad: false }
-  return { state, fresh, status, phone: answer?.phone }
-}
-
-function Change({ n, closed }: { n: number; closed?: boolean }) {
-  return (
-    <span className={cn("text-xs tabular-nums", n ? (closed ? "text-closed" : "text-open") : "text-muted-foreground")}>
-      {closed ? "−" : "+"}
-      {n}
-    </span>
-  )
-}
-
-const focus = "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-
-function RepoRow({ repo, fresh, on, onPick }: { repo: Repo; fresh: boolean; on: boolean; onPick: () => void }) {
-  return (
-    <div className={cn("group relative flex rounded-md text-sm hover:bg-foreground/5", on && "bg-foreground/10 hover:bg-foreground/10", fresh && "motion-safe:animate-fresh")}>
-      <button type="button" aria-pressed={on} onClick={onPick} className={cn("flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-left", focus)}>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5">
-            <span className={cn("truncate", on && "font-medium")}>{short(repo.name)}</span>
-            {repo.isPrivate && <LockIcon aria-label="Private" className="size-3 shrink-0 text-muted-foreground" />}
-          </span>
-          <span className="block truncate text-xs text-muted-foreground">{repo.name.split("/")[0]}</span>
-        </span>
-        {repo.opened > 0 && <Change n={repo.opened} />}
-        {repo.closed > 0 && <Change n={repo.closed} closed />}
-        <span className="min-w-9 text-right font-semibold tabular-nums">{repo.open}</span>
-      </button>
-      <a
-        href={`${repo.url}/issues`}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`Open ${short(repo.name)} on GitHub`}
-        title="Open on GitHub"
-        className={cn("flex w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground max-md:hidden md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100", focus)}
-      >
-        <ExternalLinkIcon className="size-3.5" />
-      </a>
-    </div>
-  )
-}
-
-type ItemProps = {
-  issue: Issue
-  time: string | null
-  note?: string
-  fresh: boolean
-  layout: View["layout"]
-  comments: boolean
-  oneRepo: boolean
-  on: boolean
-  onOpen: () => void
-}
-
-function IssueItem({ issue, time, note, fresh, layout, comments, oneRepo, on, onOpen }: ItemProps) {
-  const dot = <span className={cn("size-2 shrink-0 rounded-full", issue.state === "OPEN" ? "bg-open" : "bg-closed")} />
-  const where = `${oneRepo ? "" : `${short(issue.repo)} `}#${issue.number}`
-  const when = <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{ago(time)}</span>
-  const comment = comments && layout !== "compact" ? issue.comment : null
-  const count = !!issue.comments && (
-    <span className="inline-flex items-center gap-1 tabular-nums">
-      <MessageSquareIcon aria-label="Comments" className="size-3" />
-      {issue.comments}
-    </span>
-  )
-  const card = layout === "cards" || layout === "grid"
-
-  return (
-    <a
-      href={`/${issue.repo}/${issue.number}`}
-      title={layout === "compact" ? issue.title : undefined}
-      onClick={(e) => {
-        if (!isPlainClick(e)) return
-        e.preventDefault()
-        onOpen()
-      }}
-      className={cn(
-        "text-sm",
-        focus,
-        card
-          ? "flex min-w-0 flex-col gap-2 rounded-lg bg-muted/50 p-3 hover:bg-muted lg:bg-background lg:hover:bg-background/60 dark:lg:bg-muted/40 dark:lg:hover:bg-muted/80"
-          : "flex items-center gap-3 rounded-md px-3 hover:bg-foreground/5",
-        layout === "list" && "min-h-11 items-start py-2",
-        layout === "compact" && "min-h-11 md:min-h-8",
-        on && "bg-foreground/10 hover:bg-foreground/10 lg:bg-foreground/10 dark:lg:bg-foreground/10",
-        fresh && "motion-safe:animate-fresh",
-      )}
-    >
-      {layout === "compact" && (
-        <>
-          {dot}
-          <span className="min-w-0 flex-1 truncate">{issue.title}</span>
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{where}</span>
-          <span className="w-7 shrink-0 text-right">{when}</span>
-        </>
-      )}
-      {layout === "list" && (
-        <>
-          <span className="mt-1.5 flex">{dot}</span>
-          <span className="min-w-0 flex-1 wrap-anywhere">
-            {issue.title}
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              {where}
-              {note && ` · ${note}`}
-              {count}
-            </span>
-            {comment && <span className="mt-1 line-clamp-2 text-xs text-muted-foreground">{comment.text}</span>}
-          </span>
-          {when}
-        </>
-      )}
-      {card && (
-        <>
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            {dot}
-            <span className="min-w-0 flex-1 truncate">{where}</span>
-            {count}
-            {when}
-          </span>
-          <span className={cn("wrap-anywhere", layout === "grid" && "line-clamp-3")}>{issue.title}</span>
-          <Tags labels={issue.labels} max={layout === "grid" ? 2 : 4} />
-          {comment && (
-            <span className={cn("text-xs text-muted-foreground", layout === "grid" ? "line-clamp-4" : "line-clamp-3")}>
-              <span className="font-medium text-foreground">
-                {comment.by} {ago(comment.at)}
-              </span>{" "}
-              {comment.text}
-            </span>
-          )}
-        </>
-      )}
-    </a>
-  )
-}
-
-const LISTS = {
-  list: "",
-  cards: "flex flex-col gap-2 p-1",
-  grid: "grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2 p-1 lg:grid-cols-[repeat(auto-fill,minmax(13rem,1fr))]",
-  compact: "",
-}
-function Column({ title, count, total = count, active, onMore, className, children }: { title: string; count: number; total?: number; active: boolean; onMore?: () => void; className?: string; children: ReactNode }) {
-  return (
-    <section
-      aria-label={title}
-      className={cn("min-h-0 flex-col lg:flex lg:overflow-hidden lg:rounded-xl lg:bg-muted/50 dark:lg:bg-card", active ? "flex" : "hidden")}
-    >
-      <h2 className="hidden shrink-0 px-4 pt-4 pb-2 text-sm font-medium lg:block">{title}</h2>
-      <div className="min-h-0 flex-1 p-1 lg:overflow-y-auto">
-        {count ? <div className={className}>{children}</div> : <p className="px-3 py-8 text-center text-sm text-muted-foreground">Nothing matches the filters.</p>}
-        {total > count && (
-          <Button variant="ghost" className="mt-1 h-11 w-full text-muted-foreground" onClick={onMore}>
-            Show more
-          </Button>
-        )}
-      </div>
-    </section>
-  )
-}
-
-function Choices<T extends string>({ title, options, value, onPick }: { title: string; options: [T, string][]; value: T; onPick: (v: T) => void }) {
-  return (
-    <div role="radiogroup" aria-label={title}>
-      <p className="pb-1 text-xs font-medium text-muted-foreground">{title}</p>
-      {options.map(([id, text]) => (
-        <Button key={id} role="radio" aria-checked={id === value} variant="ghost" className="h-11 w-full justify-between px-2 font-normal" onClick={() => onPick(id)}>
-          <span className="truncate">{text}</span>
-          {id === value && <CheckIcon />}
-        </Button>
-      ))}
-    </div>
-  )
-}
-
-function ThemeToggle() {
-  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"))
-  return (
-    <Button
-      variant="secondary"
-      size="icon"
-      className="max-md:size-11"
-      aria-label={dark ? "Use light mode" : "Use dark mode"}
-      onClick={() => {
-        document.documentElement.classList.toggle("dark", !dark)
-        localStorage.setItem("issues-theme", dark ? "light" : "dark")
-        setDark(!dark)
-      }}
-    >
-      {dark ? <SunIcon /> : <MoonIcon />}
-    </Button>
-  )
-}
-
-function PhoneLink({ url }: { url: string }) {
-  return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="secondary" className="max-md:hidden">
-          <SmartphoneIcon />
-          Phone
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-xs">
-        <DialogHeader>
-          <DialogTitle>Open on your phone</DialogTitle>
-          <DialogDescription>Scan once to see your private repos there too.</DialogDescription>
-        </DialogHeader>
-        <div className="mx-auto rounded-lg bg-white p-4">
-          <QRCodeSVG value={url} size={208} />
-        </div>
-      </DialogContent>
-    </Dialog>
-  )
-}
+const typing = (e: KeyboardEvent) => e.target instanceof Element && !!e.target.closest("input, textarea, select, [contenteditable]")
 
 export default function App() {
-  const { state, fresh, status, phone } = useIssues()
+  const [{ board, page, target, from }, setRoute] = useState(firstRoute)
+  const { state, fresh, clearFresh, status, error, phone, hasFeed, refresh } = useIssues(board)
   const [view, setView] = useState(loadView)
-  const [{ page, target, from }, setRoute] = useState(firstRoute)
+  const [layout, setLayout] = useState<Board>(loadBoard)
   const [shown, setShown] = useState(SHOWN)
+  const [picked, setPicked] = useState<string[]>([])
+  const [commands, setCommands] = useState(false)
+  const [boards, setBoards] = useState(false)
+  const [said, setSaid] = useState("")
   const search = useRef<HTMLInputElement>(null)
   const closing = useRef(false)
+  const isPhone = usePhone()
+  const wide = useWide()
+  const install = useInstall()
   const set = (change: Partial<View>) => setView((v) => ({ ...v, ...change }))
 
   useEffect(() => localStorage.setItem("issues-view", JSON.stringify(view)), [view])
+  useEffect(() => localStorage.setItem("issues-panels", JSON.stringify(layout)), [layout])
   useEffect(() => {
     const back = () => {
       closing.current = false
@@ -388,269 +106,512 @@ export default function App() {
     return () => removeEventListener("popstate", back)
   }, [])
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || (e.target as Element).closest("input, [role=dialog]")) return
-      e.preventDefault()
-      search.current?.focus()
-    }
-    addEventListener("keydown", onKey)
-    return () => removeEventListener("keydown", onKey)
-  }, [])
+    if (!said) return
+    const timer = setTimeout(() => setSaid(""), 1800)
+    return () => clearTimeout(timer)
+  }, [said])
+  // Picks belong to the lists they were made in.
+  useEffect(() => setPicked([]), [board, page, wide])
 
   function go(next: Page) {
     if (next === page) return
-    history.pushState(null, "", PAGES[next])
-    setRoute({ page: next, target: null, from })
+    history.pushState(null, "", pathFor(board, next))
+    setRoute({ board, page: next, target: null, from: next === "closed" ? "closed" : "updates" })
+    scrollTo(0, 0)
+  }
+  function openBoard(next: string) {
+    if (next) localStorage.setItem(START, next)
+    else localStorage.removeItem(START)
+    if (next === board) return void refresh()
+    history.pushState(null, "", pathFor(next, page))
+    setRoute({ board: next, page, target: null, from })
+    setShown(SHOWN)
   }
   function openIssue(to: Target, list = from, step = false) {
     const depth = history.state?.depth ?? 0
-    history[step ? "replaceState" : "pushState"]({ page, from: list, depth: step ? depth : depth + 1 }, "", `/${to.repo}/${to.number}`)
-    setRoute({ page, target: { repo: to.repo, number: to.number }, from: list })
+    history[step ? "replaceState" : "pushState"]({ board, page, from: list, depth: step ? depth : depth + 1 }, "", pathOf(to))
+    setRoute({ board, page, target: { repo: to.repo, number: to.number }, from: list })
   }
   function closeIssue() {
     if (closing.current) return
     closing.current = true
     history.go(-(history.state?.depth ?? 1))
   }
+  const copy = (text: string) =>
+    navigator.clipboard.writeText(text).then(
+      () => setSaid("Copied"),
+      () => setSaid("This browser does not allow copying"),
+    )
 
-  const sum = (key: "open" | "opened" | "closed") => state?.repos.reduce((n, r) => n + r[key], 0) ?? 0
+  const names = useMemo(() => (state?.repos ?? []).map((r) => r.name).sort((a, b) => short(a).localeCompare(short(b))), [state])
+  const known = useMemo(() => new Set(names), [names])
+  // A saved repo that is not on this board must not hide everything.
+  const repos = useMemo(() => view.repos.filter((n) => known.has(n)), [view.repos, known])
+  const lists = useMemo(() => state && listsOf(state, { ...view, repos }), [state, view, repos])
+  const panels = state ? layout.panels.filter((p) => !repoOf(p) || known.has(repoOf(p)!)) : layout.panels
+  const shownPanels = panels.length ? panels : BOARD.panels
+
+  const sum = (key: "open" | "opened" | "closed") => state?.total?.[key] ?? state?.repos.reduce((n, r) => n + r[key], 0) ?? 0
   const total = sum("open")
   useEffect(() => {
     document.title = target ? `${short(target.repo)} #${target.number}` : state ? `${total} open issues` : "Issues"
   }, [state, total, target])
 
-  const names = useMemo(() => (state?.repos ?? []).map((r) => r.name).sort((a, b) => short(a).localeCompare(short(b))), [state])
-  const known = useMemo(() => new Set(names), [names])
-  const repoOptions: [string, string][] = [["all", "All repos"], ...names.map((n): [string, string] => [n, short(n)])]
-  // A saved repo that is gone from the list must not hide everything.
-  const repo = names.includes(view.repo) ? view.repo : "all"
-  const filters = [repo !== "all", view.kind !== "all", view.sort !== "open", !view.hasOpen, view.today].filter(Boolean).length
+  const around = target && lists ? issuesOf(from, lists) : []
+  const at = around.findIndex((i) => sameIssue(i, target))
+  const everyIssue = useMemo(() => new Map([...(state?.closed ?? []), ...(state?.updates ?? [])].map((i) => [keyOf(i), i])), [state])
+  const pickedIssues = picked.map((k) => everyIssue.get(k)).filter((i) => !!i)
 
-  function lists(data: State) {
-    const q = view.q.trim().toLowerCase()
-    const midnight = new Date().setHours(0, 0, 0, 0)
-    const has = (...parts: string[]) => !q || parts.join(" ").toLowerCase().includes(q)
-    const picked = new Set(
-      data.repos
-        .filter((r) => (!view.hasOpen || r.open) && (!view.today || Date.parse(r.updatedAt) >= midnight))
-        .map((r) => r.name),
-    )
-    const match = (i: Issue) => picked.has(i.repo) && has(i.repo, i.title, `#${i.number}`, i.comment?.text ?? "", ...(i.labels ?? []).map((l) => l.name))
-    const inRepo = (i: Issue) => repo === "all" || i.repo === repo
-    const updates = data.updates.filter((i) => match(i) && (view.kind === "all" || i.what === view.kind || i.state === view.kind))
-    const closed = data.closed.filter(match)
-    // A search also keeps the repos that hold a matching issue.
-    const holds = new Set(q ? [...updates, ...closed].map((i) => i.repo) : [])
-    const { sort } = view
-    const repos = data.repos
-      .filter((r) => picked.has(r.name) && (has(r.name) || holds.has(r.name)))
-      .sort(
-        (a, b) =>
-          (sort === "name" ? 0 : sort === "updatedAt" ? b.updatedAt.localeCompare(a.updatedAt) : b[sort] - a[sort]) ||
-          short(a.name).localeCompare(short(b.name)),
-      )
-    return { repos, updates: updates.filter(inRepo), closed: closed.filter(inRepo) }
-  }
-  const found = state && lists(state)
-  const around = target && found ? found[from] : []
-  const at = around.findIndex((i) => i.repo === target?.repo && i.number === target.number)
-  const isOpen = (i: Issue) => i.repo === target?.repo && i.number === target.number
-
-  function pickRepo(name: string) {
+  function pickRepos(next: string[]) {
     setShown(SHOWN)
+    set({ repos: next })
+  }
+  function pressRepo(name: string) {
+    clearFresh(`${name} ${state?.repos.find((r) => r.name === name)?.open}`)
+    if (wide) return pickRepos(repos.length === 1 && repos[0] === name ? [] : [name])
     // With one list on screen, a picked repo leads to its issues.
-    if (matchMedia("(min-width: 1024px)").matches) return set({ repo: name === repo ? "all" : name })
-    set({ repo: name })
+    pickRepos([name])
     go("updates")
   }
+  function pressIssue(key: string, panel: string) {
+    // On a touch screen there is no Ctrl, so a tap goes on with a selection.
+    if (isPhone && picked.length) return setPicked(toggled(picked, key))
+    const issue = everyIssue.get(key)
+    if (!issue) return
+    clearFresh(freshKey(issue, panel === "closed"))
+    setPicked([])
+    openIssue(issue, panel)
+  }
+  const repoPicks = usePicks(repos, pickRepos, pressRepo)
+  const issuePicks = usePicks(picked, setPicked, pressIssue)
 
-  const look = { layout: view.layout, comments: view.comments, oneRepo: repo !== "all" }
-  const switches = (
-    <>
-      <Label className="flex items-center gap-2 font-normal max-md:min-h-11 max-md:justify-between max-md:px-2">
-        <span className="md:order-1">Has open issues</span>
-        <Switch checked={view.hasOpen} onCheckedChange={(hasOpen) => set({ hasOpen })} />
-      </Label>
-      <Label className="flex items-center gap-2 font-normal max-md:min-h-11 max-md:justify-between max-md:px-2">
-        <span className="md:order-1">Changed today</span>
-        <Switch checked={view.today} onCheckedChange={(today) => set({ today })} />
-      </Label>
-      <Label className="flex items-center gap-2 font-normal max-md:min-h-11 max-md:justify-between max-md:px-2">
-        <span className="md:order-1">Latest comment</span>
-        <Switch checked={view.comments} disabled={view.layout === "compact"} onCheckedChange={(comments) => set({ comments })} />
-      </Label>
-    </>
-  )
+  const setPanels = (next: string[]) => setLayout((l) => ({ ...l, panels: next }))
+  const togglePanel = (id: string) => {
+    const next = toggled(layout.panels, id)
+    setPanels(next.length ? next : BOARD.panels)
+  }
+  const pin = (repos: string[]) => setPanels([...new Set([...layout.panels, ...repos.map((n) => `repo:${n}`)])])
 
-  return (
-    <div className="mx-auto flex min-h-dvh max-w-[1600px] flex-col gap-4 p-4 lg:h-dvh lg:p-6">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold tracking-tight tabular-nums">{state ? total : "–"}</span>
-          <span className="text-sm">open</span>
-        </h1>
-        {state && (
-          <span className="flex items-baseline gap-1.5">
-            <Change n={sum("opened")} />
-            <Change n={sum("closed")} closed />
-            <span className="text-xs text-muted-foreground">today</span>
-          </span>
-        )}
-        <span className="ml-auto flex items-center gap-2">
-          <Badge variant="secondary" role="status" className={cn("gap-1.5 font-normal", status.bad && "text-destructive")}>
-            <span className={cn("size-1.5 rounded-full", status.bad ? "bg-destructive" : status.text === "Live" ? "bg-open" : "bg-muted-foreground")} />
-            {status.text}
-          </Badge>
-          {phone && <PhoneLink url={phone} />}
-          <ThemeToggle />
-        </span>
-      </header>
+  const filters = [repos.length > 0, view.kind !== DEFAULTS.kind, view.sort !== DEFAULTS.sort, !view.hasOpen, view.today].filter(Boolean).length
+  const resetFilters = () => set({ ...DEFAULTS, layout: view.layout, comments: view.comments })
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <div className="relative min-w-0 flex-1 md:max-w-xs md:basis-52">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input ref={search} type="search" aria-label="Search repos and issues" placeholder="Search" className="pl-9 max-md:h-11" value={view.q} onChange={(e) => set({ q: e.target.value })} />
-        </div>
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {})
+  keys.current = (e) => {
+    const mod = e.ctrlKey || e.metaKey
+    const key = e.key.toLowerCase()
+    if (mod && key === "k" && !e.shiftKey && !e.altKey) {
+      e.preventDefault()
+      return setCommands((open) => !open)
+    }
+    if (e.defaultPrevented || typing(e) || document.querySelector("[role=dialog], [role=menu]")) return
+    if (mod && key === "a") {
+      const list = document.activeElement?.closest("[data-list]") ?? document.querySelector("[data-list]:hover")
+      if (!list) return
+      e.preventDefault()
+      return list.getAttribute("data-list") === "repos" ? pickRepos(keysIn(list)) : setPicked(keysIn(list))
+    }
+    if (mod && key === "c" && pickedIssues.length && !getSelection()?.toString()) {
+      e.preventDefault()
+      return void copy(linesOf(pickedIssues))
+    }
+    if (mod || e.altKey) return
+    if (key === "/") {
+      e.preventDefault()
+      search.current?.focus()
+    }
+    if (key === "escape") {
+      if (picked.length) setPicked([])
+      else if (repos.length) pickRepos([])
+    }
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keys.current(e)
+    addEventListener("keydown", onKey)
+    return () => removeEventListener("keydown", onKey)
+  }, [])
 
-        <Drawer>
-          <DrawerTrigger asChild>
-            <Button variant="secondary" className="h-11 md:hidden">
-              <SlidersHorizontalIcon />
-              Filter
-              {filters > 0 && <Badge className="px-1.5 tabular-nums">{filters}</Badge>}
-            </Button>
-          </DrawerTrigger>
-          <DrawerContent aria-describedby={undefined}>
-            <DrawerHeader className="flex-row items-center justify-between py-2">
-              <DrawerTitle>Filter and sort</DrawerTitle>
-              <Button variant="ghost" className="h-11" disabled={!filters} onClick={() => set({ ...DEFAULTS, q: view.q, layout: view.layout, comments: view.comments })}>
-                Reset
-              </Button>
-            </DrawerHeader>
-            <div className="max-h-[50dvh] space-y-4 overflow-y-auto overscroll-contain px-4 pb-8">
-              <Choices title="View" options={Object.entries(LAYOUTS) as [View["layout"], string][]} value={view.layout} onPick={(layout) => set({ layout })} />
-              <div>{switches}</div>
-              <Choices title="Sort repos" options={Object.entries(SORTS) as [View["sort"], string][]} value={view.sort} onPick={(sort) => set({ sort })} />
-              <Choices title="Updates" options={Object.entries(KINDS) as [View["kind"], string][]} value={view.kind} onPick={(kind) => set({ kind })} />
-              <Choices title="Repo" options={repoOptions} value={repo} onPick={(r) => set({ repo: r })} />
-            </div>
-          </DrawerContent>
-        </Drawer>
+  const swipe = useSwipe((step) => {
+    const next = pages[pages.indexOf(page) + step]
+    if (next) go(next)
+  })
+  const { pull, busy } = usePull(refresh, isPhone)
 
-        {repo !== "all" && (
-          <Button variant="secondary" className="h-11 max-w-full md:hidden" aria-label={`Show all repos instead of ${short(repo)}`} onClick={() => set({ repo: "all" })}>
-            <span className="truncate">{short(repo)}</span>
-            <XIcon />
-          </Button>
-        )}
+  // Changes twice a minute, which brings the times in the rows up to date.
+  const now = Math.floor(Date.now() / 30_000)
+  const isPicked = new Set(picked)
 
-        <div className="hidden flex-1 flex-wrap items-center gap-x-4 gap-y-3 md:flex">
-          <div className="flex flex-wrap gap-2">
-            <Select value={repo} onValueChange={(r) => set({ repo: r })}>
-              <SelectTrigger aria-label="Repo" className="max-w-52">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {repoOptions.map(([id, text]) => (
-                  <SelectItem key={id} value={id}>
-                    {text}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={view.kind} onValueChange={(kind) => set({ kind: kind as View["kind"] })}>
-              <SelectTrigger aria-label="Kind of update">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {Object.entries(KINDS).map(([id, text]) => (
-                  <SelectItem key={id} value={id}>
-                    {text}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={view.sort} onValueChange={(sort) => set({ sort: sort as View["sort"] })}>
-              <SelectTrigger aria-label="Sort repos">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {Object.entries(SORTS).map(([id, text]) => (
-                  <SelectItem key={id} value={id}>
-                    {text}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {switches}
-          {(filters > 0 || view.q) && (
-            <Button variant="ghost" onClick={() => set({ ...DEFAULTS, layout: view.layout, comments: view.comments })}>
-              Reset
-            </Button>
-          )}
-          <ToggleGroup type="single" aria-label="View" className="ml-auto" value={view.layout} onValueChange={(layout) => layout && set({ layout: layout as View["layout"] })}>
-            {(Object.keys(LAYOUTS) as View["layout"][]).map((id) => {
-              const Icon = LAYOUT_ICONS[id]
-              return (
-                <ToggleGroupItem key={id} value={id} aria-label={LAYOUTS[id]} title={LAYOUTS[id]}>
-                  <Icon />
-                </ToggleGroupItem>
-              )
-            })}
-          </ToggleGroup>
-        </div>
-      </div>
-
-      <Tabs
-        value={page}
-        className="lg:hidden"
-        onValueChange={(p) => go(p as Page)}
-      >
-        <TabsList className="h-11 w-full">
-          <TabsTrigger value="repos">Repos</TabsTrigger>
-          <TabsTrigger value="updates">Updates</TabsTrigger>
-          <TabsTrigger value="closed">Closed</TabsTrigger>
-        </TabsList>
-      </Tabs>
-
-      <main className="min-h-0 flex-1 max-lg:-mx-2 lg:[&>div]:h-full lg:[&>div>div]:h-full">
-        <Skeleton data={state} sample={sample} label="Loading issues">
-          {(data) => {
-            const { repos, updates, closed } = lists(data)
+  function list(panel: string, found: Lists) {
+    if (panel === "repos")
+      return found.repos.length ? (
+        <Rows
+          kind="repos"
+          panel={panel}
+          picks={repoPicks}
+          menu={(key) => <RepoMenu names={repos.length > 1 && repos.includes(key) ? repos : [key]} picked={repos} wide={wide} onPick={pickRepos} onPin={pin} onCopy={copy} />}
+        >
+          {found.repos.map((r) => (
+            <RepoRow key={r.name} repo={r} fresh={fresh.get(`${r.name} ${r.open}`)} on={repos.includes(r.name)} now={now} />
+          ))}
+        </Rows>
+      ) : (
+        <Nothing />
+      )
+    const issues = issuesOf(panel, found)
+    const closed = panel === "closed"
+    if (!issues.length) return <Nothing />
+    return (
+      <>
+        <Rows
+          kind="issues"
+          panel={panel}
+          picks={issuePicks}
+          className={LIST_LOOK[view.layout]}
+          menu={(key) => {
+            const issue = everyIssue.get(key)
+            if (!issue) return null
             return (
-              <div className="grid lg:h-full lg:grid-rows-1 lg:grid-cols-[minmax(260px,1fr)_minmax(0,1.4fr)_minmax(0,1.4fr)] lg:gap-4">
-                <Column title="Repos" count={repos.length} active={page === "repos"}>
-                  {repos.map((r) => (
-                    <RepoRow key={`${r.name} ${r.open}`} repo={r} fresh={fresh.has(`${r.name} ${r.open}`)} on={r.name === repo} onPick={() => pickRepo(r.name)} />
-                  ))}
-                </Column>
-                <Column title="Latest updates" count={Math.min(shown, updates.length)} total={updates.length} active={page === "updates"} onMore={() => setShown(shown + SHOWN)} className={LISTS[view.layout]}>
-                  {updates.slice(0, shown).map((i) => (
-                    <IssueItem key={keyOf(i, i.updatedAt)} issue={i} time={i.updatedAt} note={i.what} fresh={fresh.has(keyOf(i, i.updatedAt))} on={from === "updates" && isOpen(i)} onOpen={() => openIssue(i, "updates")} {...look} />
-                  ))}
-                </Column>
-                <Column title="Latest closes" count={Math.min(shown, closed.length)} total={closed.length} active={page === "closed"} onMore={() => setShown(shown + SHOWN)} className={LISTS[view.layout]}>
-                  {closed.slice(0, shown).map((i) => (
-                    <IssueItem key={keyOf(i, i.closedAt)} issue={i} time={i.closedAt} fresh={fresh.has(`closed ${keyOf(i, i.closedAt)}`)} on={from === "closed" && isOpen(i)} onOpen={() => openIssue(i, "closed")} {...look} />
-                  ))}
-                </Column>
-              </div>
+              <IssueMenu
+                issues={isPicked.has(key) && pickedIssues.length > 1 ? [issue, ...pickedIssues.filter((i) => i !== issue)] : [issue]}
+                isPicked={isPicked.has(key)}
+                wide={wide}
+                onOpen={(i) => openIssue(i, panel)}
+                onToggle={(i) => setPicked(toggled(picked, keyOf(i)))}
+                onOnly={(repo) => pickRepos([repo])}
+                onPin={pin}
+                onCopy={copy}
+              />
             )
           }}
-        </Skeleton>
-      </main>
+        >
+          {issues.slice(0, shown).map((i) => (
+            <IssueItem
+              key={`${i.url} ${closed ? i.closedAt : i.updatedAt}`}
+              issue={i}
+              time={closed ? i.closedAt : i.updatedAt}
+              note={closed ? undefined : i.what}
+              fresh={fresh.get(freshKey(i, closed))}
+              layout={view.layout}
+              comments={view.comments}
+              oneRepo={repos.length === 1 || !!repoOf(panel)}
+              on={from === panel && sameIssue(i, target)}
+              picked={isPicked.has(keyOf(i))}
+              now={now}
+            />
+          ))}
+        </Rows>
+        {issues.length > shown && (
+          <Button variant="ghost" className="mt-1 h-11 w-full text-muted-foreground" onClick={() => setShown(shown + SHOWN)}>
+            Show more
+          </Button>
+        )}
+      </>
+    )
+  }
 
-      <IssuePanel
-        target={target}
-        issue={around[at] ?? state?.updates.find(isOpen) ?? state?.closed.find(isOpen)}
-        repos={known}
-        prev={at > 0 ? around[at - 1] : undefined}
-        next={at >= 0 ? around[at + 1] : undefined}
-        onStep={(to) => openIssue(to, from, true)}
-        onOpen={(to) => openIssue(to)}
-        onClose={closeIssue}
-      />
+  const switches = (
+    <div>
+      <Toggle text="Only repos with open issues" on={view.hasOpen} onChange={(hasOpen) => set({ hasOpen })} />
+      <Toggle text="Only changed today" on={view.today} onChange={(today) => set({ today })} />
+      <Toggle text="Latest comment" on={view.comments} disabled={view.layout === "compact"} onChange={(comments) => set({ comments })} />
     </div>
+  )
+  // The form takes the place of the lists until there is something to show.
+  const start = !state && (!hasFeed ? !board : !!error && !!board)
+
+  return (
+    <BoardName value={board}>
+      <div className="mx-auto flex min-h-dvh max-w-[1800px] flex-col gap-3 px-[max(1rem,env(safe-area-inset-left))] pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] lg:h-dvh lg:gap-4 lg:px-6 lg:pt-6 lg:pb-6">
+        {isPhone && (pull > 0 || busy) && (
+          <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-40 flex justify-center pt-[env(safe-area-inset-top)]">
+            <span className="mt-3 flex size-10 items-center justify-center rounded-full bg-popover shadow-md" style={busy ? undefined : { transform: `translateY(${pull * 28 - 28}px) rotate(${pull * 270}deg)`, opacity: pull }}>
+              <LoaderCircleIcon className={cn("size-5", busy && "animate-spin")} />
+            </span>
+          </div>
+        )}
+
+        <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <div className="flex items-baseline gap-3">
+            <h1 className="flex items-baseline gap-2">
+              <span className="text-3xl font-semibold tracking-tight tabular-nums">{state ? total : "–"}</span>
+              <span className="text-sm">open</span>
+            </h1>
+            {state && (
+              <span className="flex items-baseline gap-1.5" data-tip={`${sum("opened")} opened today\n${sum("closed")} closed today`}>
+                <Change n={sum("opened")} />
+                <Change n={sum("closed")} closed />
+                <span className="text-xs text-muted-foreground max-sm:hidden">today</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex min-w-0 items-center gap-2 max-md:order-last max-md:w-full md:max-w-sm md:flex-1">
+            <div className="relative min-w-0 flex-1">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input ref={search} type="search" aria-label="Search repos and issues" placeholder="Search" className="pl-9 max-md:h-11" value={view.q} onChange={(e) => set({ q: e.target.value })} />
+              {!view.q && (
+                <button type="button" aria-label="Commands" data-tip="Commands" onClick={() => setCommands(true)} className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:hidden">
+                  <Kbd className="bg-foreground/10">{MOD} K</Kbd>
+                </button>
+              )}
+            </div>
+            {isPhone && (
+              <Pop
+                title="Filter and view"
+                action={
+                  <Button variant="ghost" className="h-11" disabled={!filters} onClick={() => set({ ...DEFAULTS, q: view.q, layout: view.layout, comments: view.comments })}>
+                    Reset
+                  </Button>
+                }
+                trigger={
+                  <Button variant="secondary" className="h-11">
+                    <SlidersHorizontalIcon />
+                    Filter
+                    {filters > 0 && <Badge className="px-1.5 tabular-nums">{filters}</Badge>}
+                  </Button>
+                }
+              >
+                <Layouts value={view.layout} onPick={(layout) => set({ layout })} className="h-11 w-full [&>*]:flex-1" />
+                {switches}
+                <Pick title="Updates" options={KINDS} value={view.kind} onPick={(kind) => set({ kind })} />
+                <Pick title="Sort repos" options={SORTS} value={view.sort} onPick={(sort) => set({ sort })} />
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground">Repos</p>
+                  <RepoPicker names={names} picked={repos} onChange={pickRepos} className="-mx-3 w-[calc(100%+1.5rem)]" />
+                </div>
+              </Pop>
+            )}
+          </div>
+
+          <div className="ml-auto flex min-w-0 items-center gap-2">
+            <Button
+              variant="ghost"
+              className={cn("min-w-0 gap-1.5 px-2 text-xs font-normal max-md:h-11", status.bad && "text-destructive hover:text-destructive")}
+              data-tip={state?.note ? `Refresh\n${state.note}` : "Refresh"}
+              onClick={refresh}
+            >
+              <span className={cn("size-1.5 shrink-0 rounded-full", status.bad ? "bg-destructive" : status.text === "Live" ? "bg-open" : "bg-muted-foreground")} />
+              <span role="status" className="max-w-48 truncate max-sm:max-w-24">
+                {status.text}
+              </span>
+            </Button>
+            <Boards key={board} board={board} hasFeed={hasFeed} open={boards} onOpenChange={setBoards} onBoard={openBoard} />
+            {phone && <PhoneLink url={phone} />}
+            <SettingsMenu install={install} />
+          </div>
+        </header>
+
+        {start ? (
+          <main className="mx-auto w-full max-w-sm flex-1 space-y-6 py-10 md:py-20">
+            <div className="space-y-1">
+              <h2 className="text-xl font-semibold tracking-tight">Every GitHub issue, live</h2>
+              <p className="text-sm text-muted-foreground">{error && board ? `${error}.` : "Open issues, new ones and closed ones across all repos of an account."}</p>
+            </div>
+            <BoardForm key={board} board={board} onBoard={openBoard} />
+          </main>
+        ) : (
+          <>
+            {!isPhone && (
+              <div className="flex items-center gap-2">
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button variant="secondary" className="max-w-52 min-w-0 font-normal" aria-label="Filter by repo">
+                      <ListFilterIcon />
+                      <span className="truncate">{repos.length === 0 ? "All repos" : repos.length === 1 ? short(repos[0]) : `${repos.length} repos`}</span>
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-80 p-1 pt-2">
+                    <RepoPicker names={names} picked={repos} onChange={pickRepos} />
+                  </PopoverContent>
+                </Popover>
+                <Select value={view.kind} onValueChange={(kind) => set({ kind: kind as View["kind"] })}>
+                  <SelectTrigger aria-label="Kind of update">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(KINDS).map(([id, text]) => (
+                      <SelectItem key={id} value={id}>
+                        {text}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Pop
+                  title="View options"
+                  align="start"
+                  className="w-80"
+                  trigger={
+                    <Button variant="secondary" className="font-normal">
+                      <SlidersHorizontalIcon />
+                      Options
+                    </Button>
+                  }
+                >
+                  {switches}
+                  <Pick title="Sort repos" options={SORTS} value={view.sort} onPick={(sort) => set({ sort })} />
+                </Pop>
+                {(filters > 0 || view.q) && (
+                  <Button variant="ghost" className="text-muted-foreground" onClick={resetFilters}>
+                    Reset
+                  </Button>
+                )}
+                <div className="ml-auto flex items-center gap-2">
+                  {wide && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="secondary" className="font-normal">
+                          <Columns3Icon />
+                          Panels
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-56">
+                        {[...Object.keys(LISTS), ...layout.panels.filter(repoOf)].map((id) => (
+                          <DropdownMenuCheckboxItem key={id} checked={layout.panels.includes(id)} onCheckedChange={() => togglePanel(id)} onSelect={(e) => e.preventDefault()}>
+                            <span className="truncate">{titleOf(id)}</span>
+                          </DropdownMenuCheckboxItem>
+                        ))}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuSub>
+                          <DropdownMenuSubTrigger inset>Add a repo</DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent className="max-h-80 w-56 overflow-y-auto">
+                            {names
+                              .filter((n) => !layout.panels.includes(`repo:${n}`))
+                              .map((n) => (
+                                <DropdownMenuItem key={n} onSelect={() => pin([n])}>
+                                  <span className="truncate">{short(n)}</span>
+                                </DropdownMenuItem>
+                              ))}
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                        <DropdownMenuItem inset onSelect={() => setLayout(BOARD)}>
+                          Reset panels
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                  <Layouts value={view.layout} onPick={(layout) => set({ layout })} />
+                </div>
+              </div>
+            )}
+
+            {!wide && (
+              <div className="sticky top-0 z-30 -mx-4 space-y-2 bg-background px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+                <Tabs value={page} onValueChange={(p) => go(p as Page)}>
+                  <TabsList className="h-11 w-full">
+                    <TabsTrigger value="repos">Repos</TabsTrigger>
+                    <TabsTrigger value="updates">Updates</TabsTrigger>
+                    <TabsTrigger value="closed">Closed</TabsTrigger>
+                  </TabsList>
+                </Tabs>
+                {isPhone && repos.length > 0 && page !== "repos" && (
+                  <Button variant="secondary" className="h-11 max-w-full" aria-label="Show all repos" onClick={() => pickRepos([])}>
+                    <span className="truncate">{repos.length === 1 ? short(repos[0]) : `${repos.length} repos`}</span>
+                    <XIcon />
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <Pictures>
+              <main className={cn("min-h-0 flex-1", wide ? "[&>div]:h-full [&>div>div]:h-full" : "-mx-2")} {...(isPhone && swipe)}>
+                <Skeleton data={state} sample={sample} label="Loading issues">
+                  {(data) => {
+                    const found = data === state && lists ? lists : listsOf(data, DEFAULTS)
+                    return wide ? (
+                      <Panels board={layout} panels={shownPanels} onBoard={setLayout} countOf={(panel) => (panel === "repos" ? found.repos.length : issuesOf(panel, found).length)}>
+                        {(panel) => list(panel, found)}
+                      </Panels>
+                    ) : (
+                      <div>{list(page, found)}</div>
+                    )
+                  }}
+                </Skeleton>
+              </main>
+              <Peek find={(key) => everyIssue.get(key)} repos={known} onOpen={(to) => openIssue(to)} />
+            </Pictures>
+          </>
+        )}
+
+        {(pickedIssues.length > 0 || said) && (
+          <div className="pointer-events-none fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 flex justify-center">
+            <div className="pointer-events-auto flex items-center gap-1 rounded-xl bg-popover p-1.5 pl-4 text-sm shadow-lg ring-1 ring-foreground/5" role="status">
+              {said ? (
+                <span className="py-1.5 pr-3 max-md:py-2.5">{said}</span>
+              ) : (
+                <>
+                  <span className="mr-2 whitespace-nowrap tabular-nums">{pickedIssues.length} selected</span>
+                  <Button variant="ghost" className="max-md:h-11" onClick={() => copy(linksOf(pickedIssues))}>
+                    <LinkIcon />
+                    Links
+                  </Button>
+                  <Button variant="ghost" className="max-md:h-11" onClick={() => copy(linesOf(pickedIssues))} data-tip="Copy titles and links" data-keys={`${MOD} C`}>
+                    <CopyIcon />
+                    List
+                  </Button>
+                  <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Clear selection" data-tip="Clear" data-keys="Esc" onClick={() => setPicked([])}>
+                    <XIcon />
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        <CommandMenu
+          open={commands}
+          onOpenChange={setCommands}
+          data={state}
+          view={{ ...view, repos }}
+          panels={layout.panels}
+          set={set}
+          onIssue={(to) => openIssue(to)}
+          onRepo={(name) => {
+            pickRepos([name])
+            if (!wide) go("updates")
+          }}
+          onPanel={togglePanel}
+          onResetPanels={() => setLayout(BOARD)}
+          onResetFilters={resetFilters}
+          onBoards={() => setBoards(true)}
+          onClearFresh={() => clearFresh()}
+        />
+        <IssuePanel
+          target={target}
+          issue={around[at] ?? (target ? everyIssue.get(keyOf(target)) : undefined)}
+          repos={known}
+          prev={at > 0 ? around[at - 1] : undefined}
+          next={at >= 0 ? around[at + 1] : undefined}
+          onStep={(to) => openIssue(to, from, true)}
+          onOpen={(to) => openIssue(to)}
+          onClose={closeIssue}
+        />
+        <Tips />
+      </div>
+    </BoardName>
+  )
+}
+
+const Nothing = () => <p className="px-3 py-8 text-center text-sm text-muted-foreground">Nothing matches the filters.</p>
+
+function Toggle({ text, on, disabled, onChange }: { text: ReactNode; on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <Label className="flex min-h-9 items-center justify-between gap-3 font-normal max-md:min-h-11">
+      {text}
+      <Switch checked={on} disabled={disabled} onCheckedChange={onChange} />
+    </Label>
+  )
+}
+
+function Layouts({ value, onPick, className }: { value: View["layout"]; onPick: (layout: View["layout"]) => void; className?: string }) {
+  return (
+    <ToggleGroup type="single" aria-label="View" className={className} value={value} onValueChange={(layout) => layout && onPick(layout as View["layout"])}>
+      {(Object.keys(LAYOUTS) as View["layout"][]).map((id) => {
+        const Icon = LAYOUT_ICONS[id]
+        return (
+          <ToggleGroupItem key={id} value={id} aria-label={LAYOUTS[id]} data-tip={LAYOUTS[id]}>
+            <Icon />
+          </ToggleGroupItem>
+        )
+      })}
+    </ToggleGroup>
   )
 }

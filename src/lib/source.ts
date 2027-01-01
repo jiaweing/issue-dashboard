@@ -1,0 +1,189 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { ago, type Answer, type Detail, type Issue, type State, type Target } from "@/lib/issues"
+import { GitHubError, readAccounts, readIssue, readToken } from "@/lib/github"
+import { useSettings } from "@/lib/settings"
+
+// A board is the site's own feed (""), or GitHub names joined by "+", which the browser reads by itself.
+const LAST = "issues-last"
+const OWN_MS = 10_000
+const VISITOR_MS = 30_000
+
+export const freshKey = (i: Issue, closed?: boolean) => (closed ? `closed ${i.url} ${i.closedAt}` : `${i.url} ${i.updatedAt}`)
+const keysIn = (state: State) =>
+  new Set([...state.repos.map((r) => `${r.name} ${r.open}`), ...state.updates.map((i) => freshKey(i)), ...state.closed.map((i) => freshKey(i, true))])
+
+type Last = { board: string; v: string; state: State }
+function readLast(board: string): Last | null {
+  try {
+    const last = JSON.parse(localStorage.getItem(LAST) ?? "null")
+    return last?.board === board && last.state?.repos ? last : null
+  } catch {
+    return null
+  }
+}
+
+// This site may have no feed: then every page is the page itself, not numbers.
+class NoFeed extends Error {}
+
+async function unlock() {
+  const key = /^#key=(.+)$/.exec(location.hash)?.[1]
+  if (!key) return
+  history.replaceState(history.state, "", location.pathname)
+  await fetch("/api/unlock", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key }) })
+}
+
+async function readFeed(v: string): Promise<Answer> {
+  const res = await fetch(`/api/state?v=${encodeURIComponent(v)}`, { signal: AbortSignal.timeout(15_000) })
+  if (res.status === 404 || res.headers.get("content-type")?.includes("text/html")) throw new NoFeed()
+  if (!res.ok) throw new Error(String(res.status))
+  return res.json()
+}
+
+export function useIssues(board: string) {
+  const { speed, stay } = useSettings()
+  const [last, setLast] = useState<Last | null>(() => readLast(board))
+  const [answer, setAnswer] = useState<Omit<Answer, "state" | "v"> | null>(null)
+  const [fresh, setFresh] = useState<ReadonlyMap<string, number>>(new Map())
+  const [offline, setOffline] = useState(false)
+  const [hasFeed, setHasFeed] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [, tick] = useState(0)
+  const shownSince = useRef(Date.now())
+  const look = useRef<() => Promise<void>>(async () => {})
+  const settings = useRef({ speed, stay })
+  settings.current = { speed, stay }
+
+  // Another board starts with what it showed last time.
+  const [of, setOf] = useState(board)
+  if (of !== board) {
+    setOf(board)
+    setLast(readLast(board))
+    setAnswer(null)
+    setFresh(new Map())
+    setOffline(false)
+  }
+
+  useEffect(() => {
+    let timer = 0
+    let stopped = false
+    let running: Promise<void> | null = null
+    const saved = readLast(board)
+    let version = saved?.v ?? ""
+    let known = saved && keysIn(saved.state)
+    const readNames = board ? readAccounts(board.split("+"), saved?.state ?? null) : null
+
+    async function read() {
+      try {
+        const next: Answer = readNames ? { at: new Date().toISOString(), error: null, v: "", state: await readNames() } : await readFeed(version)
+        if (stopped) return
+        setAnswer(next)
+        setOffline(false)
+        setHasFeed(true)
+        if (next.state) {
+          const { state } = next
+          const keys = keysIn(state)
+          const before = known
+          if (before) {
+            const now = Date.now()
+            const keep = Number(settings.current.stay) * 1000
+            setFresh((old) => new Map([...[...old].filter(([, at]) => !keep || now - at < keep), ...[...keys].filter((k) => !before.has(k)).map((k): [string, number] => [k, now])]))
+          }
+          known = keys
+          version = next.v
+          const now = { board, v: version, state }
+          setLast(now)
+          try {
+            localStorage.setItem(LAST, JSON.stringify(now))
+          } catch {
+            // Too much for this browser. The next start is slower, nothing else.
+          }
+        }
+      } catch (e) {
+        if (stopped) return
+        if (e instanceof NoFeed) setHasFeed(false)
+        else if (e instanceof GitHubError && e.kind !== "down") setAnswer((a) => ({ at: a?.at ?? null, error: e.message }))
+        else setOffline(true)
+      }
+    }
+    function plan() {
+      clearTimeout(timer)
+      const wanted = Number(settings.current.speed) * 1000
+      const least = readNames ? (readToken() ? OWN_MS : VISITOR_MS) : version.endsWith("-public") ? VISITOR_MS : OWN_MS
+      // By hand still keeps the "ago" times right.
+      timer = window.setTimeout(wanted ? ask : () => (tick((n) => n + 1), plan()), wanted ? Math.max(wanted, least) : 30_000)
+    }
+    function ask() {
+      clearTimeout(timer)
+      if (stopped || document.hidden) return Promise.resolve()
+      running ??= read().finally(() => {
+        running = null
+        if (stopped) return
+        tick((n) => n + 1)
+        plan()
+      })
+      return running
+    }
+    look.current = ask
+    const onShow = () => {
+      if (document.hidden) return
+      shownSince.current = Date.now()
+      if (settings.current.speed === "0") plan()
+      else ask()
+    }
+    document.addEventListener("visibilitychange", onShow)
+    unlock()
+      .catch(() => {})
+      .then(() => ask())
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      document.removeEventListener("visibilitychange", onShow)
+    }
+  }, [board])
+
+  // A faster choice starts now, not after the old wait.
+  useEffect(() => void look.current(), [speed])
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true)
+    // Long enough to be seen.
+    await Promise.all([look.current(), new Promise((done) => setTimeout(done, 400))])
+    setRefreshing(false)
+  }, [])
+  const clearFresh = useCallback((key?: string) => setFresh((old) => (key === undefined ? new Map() : old.has(key) ? new Map([...old].filter(([k]) => k !== key)) : old)), [])
+
+  const wait = Math.max(Number(speed) * 1000, VISITOR_MS)
+  const late = !answer?.at || Date.now() - Date.parse(answer.at) > 45_000 + wait
+  const justOpened = Date.now() - shownSince.current < 45_000
+  const status = refreshing
+    ? { text: "Updating", bad: false }
+    : offline
+      ? { text: "No connection", bad: true }
+      : !answer
+        ? { text: "Connecting", bad: false }
+        : answer.error
+          ? { text: board ? answer.error : "GitHub is not answering", bad: true }
+          : speed === "0" && answer.at
+            ? { text: `${ago(answer.at)}${ago(answer.at) === "now" ? "" : " ago"}`, bad: false }
+            : late
+              ? justOpened
+                ? { text: "Updating", bad: false }
+                : { text: answer.at ? `${ago(answer.at)} ago` : "No data yet", bad: true }
+              : { text: "Live", bad: false }
+  return { state: last?.state ?? null, fresh, clearFresh, status, error: answer?.error ?? null, phone: answer?.phone, hasFeed, refresh }
+}
+
+// The site knows the private repos of its owner. Everything else comes from GitHub.
+export async function readDetail(target: Target, more: { at?: string; before?: string }, board: string, signal?: AbortSignal): Promise<Detail> {
+  const fromGitHub = () =>
+    readIssue(target, more.before, signal).catch((e) => {
+      throw new Error(e instanceof GitHubError && e.kind === "name" ? "This issue is not available here." : e instanceof GitHubError ? `${e.message}.` : "The issue could not be loaded.")
+    })
+  if (board || /^\d+$/.test(more.before ?? "")) return fromGitHub()
+  const query = new URLSearchParams({ repo: target.repo, number: String(target.number), ...more })
+  const limit = AbortSignal.timeout(30_000)
+  const res = await fetch(`/api/issue?${query}`, { signal: signal ? AbortSignal.any([signal, limit]) : limit }).catch(() => null)
+  if (res?.ok && res.headers.get("content-type")?.includes("json")) return res.json()
+  if (signal?.aborted || more.before) throw new Error("The issue could not be loaded.")
+  return fromGitHub()
+}
