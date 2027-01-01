@@ -614,7 +614,7 @@ export default function App() {
         </TabsList>
       </Tabs>
 
-      <main className="min-h-0 flex-1 max-lg:-mx-2 lg:*:h-full">
+      <main className="min-h-0 flex-1 max-lg:-mx-2 lg:[&>div]:h-full lg:[&>div>div]:h-full">
         <Skeleton data={state} sample={sample} label="Loading issues">
           {(data) => {
             const { repos, updates, closed } = lists(data)

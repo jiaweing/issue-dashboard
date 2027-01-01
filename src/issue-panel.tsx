@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, ExternalLinkIcon, LinkIcon, Maximize2Icon, Minimize2Icon, XIcon } from "lucide-react"
-import { memo, type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Skeleton } from "skullet/react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -161,6 +161,7 @@ type Props = {
 export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, onClose }: Props) {
   const phone = usePhone()
   const [tall, setTall] = useState(false)
+  const text = useRef<HTMLDivElement>(null)
   // Keeps the last issue on screen while the panel slides away.
   const [last, setLast] = useState<{ target: Target; issue: Issue | undefined } | null>(null)
   if (target && (last?.target !== target || last.issue !== issue)) setLast({ target, issue })
@@ -177,6 +178,8 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
     addEventListener("keydown", onKey)
     return () => removeEventListener("keydown", onKey)
   })
+
+  useEffect(() => text.current?.scrollTo(0, 0), [target])
 
   if (!shown) return null
   const { repo, number } = shown.target
@@ -213,7 +216,7 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
           </Button>
         )}
       </div>
-      <div key={`${repo}/${number}`} className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 pt-2 pb-10 md:px-6">
+      <div ref={text} tabIndex={-1} className="min-h-0 outline-none flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 pt-2 pb-10 md:px-6">
         <div className="space-y-3">
           <Title className="text-xl leading-snug wrap-anywhere">{title}</Title>
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -277,13 +280,21 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   const onOpenChange = (open: boolean) => !open && onClose()
   return phone ? (
     <Drawer open={!!target} onOpenChange={onOpenChange}>
-      <DrawerContent aria-describedby={undefined} className={cn("data-[vaul-drawer-direction=bottom]:max-h-none", tall ? "h-[92dvh]" : "h-[55dvh]")}>
+      <DrawerContent aria-describedby={undefined} className={cn("outline-none data-[vaul-drawer-direction=bottom]:max-h-none", tall ? "h-[92dvh]" : "h-[55dvh]")}>
         {content}
       </DrawerContent>
     </Drawer>
   ) : (
     <Sheet open={!!target} onOpenChange={onOpenChange}>
-      <SheetContent aria-describedby={undefined} className="w-[min(46rem,90vw)]">
+      <SheetContent
+        aria-describedby={undefined}
+        className="w-[min(46rem,90vw)]"
+        onOpenAutoFocus={(e) => {
+          // The text gets the focus, so the arrow keys scroll it.
+          e.preventDefault()
+          text.current?.focus()
+        }}
+      >
         {content}
       </SheetContent>
     </Sheet>
