@@ -221,7 +221,7 @@ export function Boards({ board, hasFeed, open, onOpenChange, onBoard }: BoardsPr
       open={open}
       onOpenChange={onOpenChange}
       trigger={
-        <Button variant="secondary" className="min-w-0 max-md:size-11 max-md:px-0" aria-label={board ? `Accounts: ${board.split("+").join(", ")}` : "Accounts"}>
+        <Button variant="secondary" className="min-w-0 max-md:h-11 max-md:min-w-11 max-md:px-3" aria-label={board ? `Accounts: ${board.split("+").join(", ")}` : "Accounts"}>
           {board ? <Faces board={board} /> : <UsersIcon />}
           <span className="max-w-40 truncate max-md:hidden">{board ? board.split("+").join(", ") : "Accounts"}</span>
         </Button>

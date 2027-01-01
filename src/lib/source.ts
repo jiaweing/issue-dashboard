@@ -13,7 +13,7 @@ const keysIn = (state: State) =>
   new Set([...state.repos.map((r) => `${r.name} ${r.open}`), ...state.updates.map((i) => freshKey(i)), ...state.closed.map((i) => freshKey(i, true))])
 
 // Each board keeps its last numbers, so going from one to another shows something at once.
-type Last = { board: string; v: string; state: State }
+type Last = { board: string; v: string; state: State; at?: number }
 function saveLast(last: Last) {
   const save = () => localStorage.setItem(`${LAST}:${last.board}`, JSON.stringify(last))
   try {
@@ -59,6 +59,7 @@ export function useIssues(board: string) {
   const [answer, setAnswer] = useState<Omit<Answer, "state" | "v"> | null>(null)
   const [fresh, setFresh] = useState<ReadonlyMap<string, number>>(new Map())
   const [offline, setOffline] = useState(false)
+  const [limited, setLimited] = useState(false)
   const [hasFeed, setHasFeed] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [, tick] = useState(0)
@@ -75,6 +76,7 @@ export function useIssues(board: string) {
     setAnswer(null)
     setFresh(new Map())
     setOffline(false)
+    setLimited(false)
   }
 
   useEffect(() => {
@@ -97,6 +99,7 @@ export function useIssues(board: string) {
         if (stopped) return
         setAnswer(next)
         setOffline(false)
+        setLimited(false)
         setHasFeed(true)
         if (next.state) {
           const { state } = next
@@ -109,13 +112,14 @@ export function useIssues(board: string) {
           }
           known = keys
           version = next.v
-          const now = { board, v: version, state }
+          const now = { board, v: version, state, at: Date.now() }
           setLast(now)
           saveLast(now)
         }
       } catch (e) {
         if (stopped) return
         if (e instanceof GitHubError) closedUntil = e.until ?? 0
+        setLimited(!!closedUntil)
         if (e instanceof NoFeed) setHasFeed(false)
         else if (e instanceof GitHubError && e.kind !== "down") setAnswer((a) => ({ at: a?.at ?? null, error: e.message }))
         else setOffline(true)
@@ -150,7 +154,12 @@ export function useIssues(board: string) {
     document.addEventListener("visibilitychange", onShow)
     unlock()
       .catch(() => {})
-      .then(() => ask())
+      .then(() => {
+        // Numbers from a moment ago are good enough, and GitHub counts every question.
+        if (!readNames || stopped || Date.now() - (saved?.at ?? 0) > VISITOR_MS) return ask()
+        setAnswer({ at: new Date(saved!.at!).toISOString(), error: null })
+        plan()
+      })
     return () => {
       stopped = true
       clearTimeout(timer)
@@ -176,6 +185,8 @@ export function useIssues(board: string) {
     ? { text: "Updating", bad: false }
     : offline
       ? { text: "No connection", bad: true }
+      : limited
+        ? { text: "Waiting for GitHub", bad: false }
       : !answer
         ? { text: "Connecting", bad: false }
         : answer.error
