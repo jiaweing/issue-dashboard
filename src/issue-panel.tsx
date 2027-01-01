@@ -215,7 +215,8 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
     return () => removeEventListener("keydown", onKey)
   })
 
-  useEffect(() => text.current?.scrollTo(0, 0), [target])
+  // Chrome's scrollTo returns a promise, which React would take for a cleanup.
+  useEffect(() => void text.current?.scrollTo(0, 0), [target])
   const swipe = useSwipe((step) => {
     const to = step > 0 ? next : prev
     if (to && !viewer.current?.isOpen()) onStep(to)
