@@ -1,6 +1,7 @@
 import * as Lightbox from "@ramka/react/lightbox"
 import { ChevronLeftIcon, ChevronRightIcon, XIcon, ZoomInIcon, ZoomOutIcon } from "lucide-react"
 import { createContext, type ReactNode, type Ref, useContext, useEffect, useImperativeHandle, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { cn } from "@/lib/utils"
 
 export type Picture = { id: string; src: string; alt: string }
@@ -21,12 +22,15 @@ const chrome = "pointer-events-none absolute z-10 flex items-center gap-2 transi
 // One full-screen viewer for everything inside. In a drawer or sheet it mounts in that element,
 // because outside of it the sheet would take the focus and the scrolling back.
 export function Pictures({ host, ref, children }: { host?: HTMLElement | null; ref?: Ref<Viewer>; children: ReactNode }) {
-  const [handle] = useState(() => Lightbox.createHandle<Picture[]>())
+  const [handle] = useState(() => Lightbox.createHandle())
+  const [pictures, setPictures] = useState<Picture[]>([])
   const opener = useRef<HTMLElement | null>(null)
   const [viewer] = useState<Viewer>(() => ({
     show: (pictures, id, from) => {
       opener.current = from
-      handle.open(id, { payload: pictures })
+      // The viewer finds the picture by its id, so the list has to be there first.
+      flushSync(() => setPictures(pictures))
+      handle.open(id)
     },
     isOpen: () => handle.isOpen,
     close: () => handle.close(),
@@ -43,14 +47,13 @@ export function Pictures({ host, ref, children }: { host?: HTMLElement | null; r
         onOpenChangeComplete={(open) => !open && host?.removeAttribute("data-viewer")}
       >
         {children}
-        <Screen container={host ?? undefined} close={() => handle.close()} />
+        <Screen pictures={pictures} container={host ?? undefined} close={() => handle.close()} />
       </Lightbox.Root>
     </Context>
   )
 }
 
-function Screen({ container, close }: { container: HTMLElement | undefined; close: () => void }) {
-  const pictures = Lightbox.useLightboxPayload<Picture[]>() ?? []
+function Screen({ pictures, container, close }: { pictures: Picture[]; container: HTMLElement | undefined; close: () => void }) {
   const many = pictures.length > 1
   const press = useRef<{ x: number; y: number } | null>(null)
   return (
