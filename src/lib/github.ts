@@ -206,12 +206,13 @@ export function readAccounts(names: string[], last: State | null) {
     const token = !!readToken()
     const midnight = new Date().setHours(0, 0, 0, 0)
     const since = `${new Date(midnight).toISOString().slice(0, 19)}Z`
-    const isFirst = !reposAt
-    const reading = isFirst ? readRepos() : null
+    // First in line, so they still get through when GitHub's limit is nearly reached.
+    const asked = Promise.all([search("is:issue"), search("is:issue is:closed")])
+    const reading = reposAt ? null : readRepos()
     // Who waits for it gets the error below.
     reading?.catch(() => {})
     const counting = Date.now() - totalAt > (token ? 60_000 : 120_000) ? readTotal(since).catch(() => {}) : null
-    const [updated, closed] = await Promise.all([search("is:issue"), search("is:issue is:closed")])
+    const [updated, closed] = await asked
     const change = `${updated.items[0]?.html_url} ${updated.items[0]?.state} ${updated.total_count}`
     const old = Date.now() - reposAt
     // The first look needs everything. Later ones go on with what there is.
