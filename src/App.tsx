@@ -336,8 +336,14 @@ export default function App() {
         <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <div className="flex items-baseline gap-3">
             <h1 className="flex items-baseline gap-2">
-              <span className="text-3xl font-semibold tracking-tight tabular-nums">{state ? total : "–"}</span>
-              <span className="text-sm">open</span>
+              {start ? (
+                <span className="text-3xl font-semibold tracking-tight">Issues</span>
+              ) : (
+                <>
+                  <span className="text-3xl font-semibold tracking-tight tabular-nums">{state ? total : "–"}</span>
+                  <span className="text-sm">open</span>
+                </>
+              )}
             </h1>
             {state && (
               <span className="flex items-baseline gap-1.5" data-tip={`${sum("opened")} opened today\n${sum("closed")} closed today`}>

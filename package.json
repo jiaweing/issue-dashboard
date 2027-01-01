@@ -1,8 +1,11 @@
 {
   "name": "issue-dashboard",
   "private": true,
+  "license": "MIT",
+  "repository": "github:jiaweing/issue-dashboard",
   "type": "module",
-  "scripts": { "build": "vite build", "typecheck": "tsc --noEmit" },
+  "engines": { "node": ">=22" },
+  "scripts": { "build": "vite build", "start": "node server.mjs", "typecheck": "tsc --noEmit" },
   "dependencies": {
     "@ramka/react": "0.2.0",
     "class-variance-authority": "0.7.1",

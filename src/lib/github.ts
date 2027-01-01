@@ -13,6 +13,7 @@ export class GitHubError extends Error {
   constructor(
     readonly kind: "limit" | "token" | "name" | "down",
     text: string,
+    readonly until?: number,
   ) {
     super(text)
   }
@@ -47,8 +48,8 @@ async function ask(path: string, { accept = "application/vnd.github+json", signa
   if (res.status === 401) throw new GitHubError("token", "GitHub refused the token")
   if (res.status === 429 || (res.status === 403 && (left === "0" || res.headers.has("retry-after")))) {
     const wait = Number(res.headers.get("retry-after")) * 1000
-    const until = wait ? Date.now() + wait : Number(res.headers.get("x-ratelimit-reset")) * 1000
-    throw new GitHubError("limit", `GitHub's limit opens again at ${clock.format(until || Date.now() + 60_000)}`)
+    const until = (wait ? Date.now() + wait : Number(res.headers.get("x-ratelimit-reset")) * 1000) || Date.now() + 60_000
+    throw new GitHubError("limit", `GitHub's limit opens again ${until - Date.now() > 60_000 ? `at ${clock.format(until)}` : "within a minute"}`, until)
   }
   if (res.status === 404 || res.status === 422) throw new GitHubError("name", "Not found on GitHub")
   throw new GitHubError("down", "GitHub is not answering")

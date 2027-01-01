@@ -12,10 +12,24 @@ export const freshKey = (i: Issue, closed?: boolean) => (closed ? `closed ${i.ur
 const keysIn = (state: State) =>
   new Set([...state.repos.map((r) => `${r.name} ${r.open}`), ...state.updates.map((i) => freshKey(i)), ...state.closed.map((i) => freshKey(i, true))])
 
+// Each board keeps its last numbers, so going from one to another shows something at once.
 type Last = { board: string; v: string; state: State }
+function saveLast(last: Last) {
+  const save = () => localStorage.setItem(`${LAST}:${last.board}`, JSON.stringify(last))
+  try {
+    save()
+  } catch {
+    try {
+      for (const key of Object.keys(localStorage)) if (key.startsWith(LAST)) localStorage.removeItem(key)
+      save()
+    } catch {
+      // Too much for this browser. The next start is slower, nothing else.
+    }
+  }
+}
 function readLast(board: string): Last | null {
   try {
-    const last = JSON.parse(localStorage.getItem(LAST) ?? "null")
+    const last = JSON.parse(localStorage.getItem(`${LAST}:${board}`) ?? "null")
     return last?.board === board && last.state?.repos ? last : null
   } catch {
     return null
@@ -67,6 +81,7 @@ export function useIssues(board: string) {
     let timer = 0
     let stopped = false
     let running: Promise<void> | null = null
+    let closedUntil = 0
     const saved = readLast(board)
     let version = saved?.v ?? ""
     let known = saved && keysIn(saved.state)
@@ -76,6 +91,7 @@ export function useIssues(board: string) {
       if (!stopped) setLast({ board, v: "", state })
     }
     async function read() {
+      closedUntil = 0
       try {
         const next: Answer = readNames ? { at: new Date().toISOString(), error: null, v: "", state: await readNames(known ? undefined : showPart) } : await readFeed(version)
         if (stopped) return
@@ -95,14 +111,11 @@ export function useIssues(board: string) {
           version = next.v
           const now = { board, v: version, state }
           setLast(now)
-          try {
-            localStorage.setItem(LAST, JSON.stringify(now))
-          } catch {
-            // Too much for this browser. The next start is slower, nothing else.
-          }
+          saveLast(now)
         }
       } catch (e) {
         if (stopped) return
+        if (e instanceof GitHubError) closedUntil = e.until ?? 0
         if (e instanceof NoFeed) setHasFeed(false)
         else if (e instanceof GitHubError && e.kind !== "down") setAnswer((a) => ({ at: a?.at ?? null, error: e.message }))
         else setOffline(true)
@@ -112,6 +125,7 @@ export function useIssues(board: string) {
       clearTimeout(timer)
       const wanted = Number(settings.current.speed) * 1000
       const least = readNames ? (readToken() ? OWN_MS : VISITOR_MS) : version.endsWith("-public") ? VISITOR_MS : OWN_MS
+      if (closedUntil) return void (timer = window.setTimeout(ask, Math.max(1_000, closedUntil - Date.now() + 1_000)))
       // By hand still keeps the "ago" times right.
       timer = window.setTimeout(wanted ? ask : () => (tick((n) => n + 1), plan()), wanted ? Math.max(wanted, least) : 30_000)
     }
