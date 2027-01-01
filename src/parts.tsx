@@ -48,7 +48,7 @@ export function Pick<T extends string>({ title, options, value, onPick }: PickPr
       <div role="radiogroup" aria-label={title}>
         <p className="pb-1 text-xs font-medium text-muted-foreground">{title}</p>
         {entries.map(([id, text]) => (
-          <Button key={id} role="radio" aria-checked={id === value} variant="ghost" className="-mx-2 h-11 w-[calc(100%+1rem)] justify-between px-2 font-normal" onClick={() => onPick(id)}>
+          <Button key={id} role="radio" aria-checked={id === value} variant="ghost" className="-mx-2 h-11 w-[calc(100%+1rem)] justify-between px-2 font-normal has-[>svg]:px-2" onClick={() => onPick(id)}>
             <span className="truncate">{text}</span>
             {id === value && <CheckIcon />}
           </Button>

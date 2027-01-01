@@ -450,9 +450,12 @@ export function RepoPicker({ names, picked, onChange, className }: { names: stri
   const shown = names.filter((n) => n.toLowerCase().includes(q.trim().toLowerCase()))
   const everything = shown.length > 0 && shown.every((n) => picked.includes(n))
   const all = () => onChange(everything ? picked.filter((n) => !shown.includes(n)) : [...new Set([...picked, ...shown])])
+  // A marked row is for the keyboard. On a phone it would only scroll the drawer down to itself.
+  const isPhone = usePhone()
   return (
     <Command
       shouldFilter={false}
+      value={isPhone ? "-" : undefined}
       className={cn("bg-transparent", className)}
       onClickCapture={(e) => {
         shift.current = e.shiftKey
