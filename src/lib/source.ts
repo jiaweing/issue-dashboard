@@ -87,7 +87,7 @@ export function useIssues(board: string) {
     const saved = readLast(board)
     let version = saved?.v ?? ""
     let known = saved && keysIn(saved.state)
-    const readNames = board ? readAccounts(board.split("+"), saved?.state ?? null) : null
+    const readNames = board ? readAccounts(board.split("+"), saved?.state ?? null, saved?.at) : null
 
     function showPart(state: State) {
       if (!stopped) setLast({ board, v: "", state })
@@ -186,18 +186,18 @@ export function useIssues(board: string) {
     : offline
       ? { text: "No connection", bad: true }
       : limited
-        ? { text: "Waiting for GitHub", bad: false }
-      : !answer
-        ? { text: "Connecting", bad: false }
-        : answer.error
-          ? { text: board ? answer.error : "GitHub is not answering", bad: true }
-          : speed === "0" && answer.at
-            ? { text: `${ago(answer.at)}${ago(answer.at) === "now" ? "" : " ago"}`, bad: false }
-            : late
-              ? justOpened
-                ? { text: "Updating", bad: false }
-                : { text: answer.at ? `${ago(answer.at)} ago` : "No data yet", bad: true }
-              : { text: "Live", bad: false }
+        ? { text: "GitHub limit", bad: false }
+        : !answer
+          ? { text: "Connecting", bad: false }
+          : answer.error
+            ? { text: board ? answer.error : "GitHub is not answering", bad: true }
+            : speed === "0" && answer.at
+              ? { text: `${ago(answer.at)}${ago(answer.at) === "now" ? "" : " ago"}`, bad: false }
+              : late
+                ? justOpened
+                  ? { text: "Updating", bad: false }
+                  : { text: answer.at ? `${ago(answer.at)} ago` : "No data yet", bad: true }
+                : { text: "Live", bad: false }
   return { state: last?.state ?? null, fresh, clearFresh, status, error: answer?.error ?? null, phone: answer?.phone, hasFeed, refresh }
 }
 

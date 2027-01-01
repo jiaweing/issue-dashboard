@@ -103,15 +103,23 @@ const cut = (text: string) => {
 const tags = (labels: Tag[]) => labels.map((l) => ({ name: l.name, color: l.color }))
 const repoOf = (found: Found) => found.repository_url.slice(`${API}/repos/`.length)
 
-export function readAccounts(names: string[], last: State | null) {
+export function readAccounts(names: string[], last: State | null, lastAt = 0) {
   const search = (words: string, count = 100, page = 1, sort = "&sort=updated&order=desc") =>
     ask(`/search/issues?q=${encodeURIComponent(`${names.map((n) => `user:${n}`).join(" ")} ${words}`)}&per_page=${count}&page=${page}${sort}`) as Promise<{ total_count: number; items: Found[] }>
 
   let repos: Omit<Repo, "opened" | "closed" | "updatedAt">[] = []
   let inexact = false
+  let behind = false
   let reposAt = 0
   let total: State["total"]
   let totalAt = 0
+  const keep = () => (readToken() ? 300_000 : 600_000)
+  // A board that was open a moment ago goes on with its numbers, because GitHub counts every question.
+  if (last && Date.now() - lastAt < keep()) {
+    repos = last.repos
+    total = last.total
+    reposAt = totalAt = lastAt
+  }
   let newest = ""
   // Comments that the last visit already knew are not asked again.
   const comments = new Map<string, { at: string; comment: Comment | null }>()
@@ -158,7 +166,17 @@ export function readAccounts(names: string[], last: State | null) {
     }
     repos = found
     reposAt = Date.now()
+    behind = false
   }
+
+  // When GitHub has had enough, the lists go on and the numbers per repo follow as soon as it answers again.
+  const tryRepos = () =>
+    readRepos().catch((e) => {
+      if (!(e instanceof GitHubError) || e.kind !== "limit") throw e
+      if (!repos.length && last) repos = last.repos
+      behind = true
+      reposAt = Math.min(Date.now(), (e.until ?? Date.now()) - keep())
+    })
 
   async function readTotal(since: string) {
     const count = (words: string) => search(words, 1, 1, "").then((r) => r.total_count)
@@ -209,7 +227,7 @@ export function readAccounts(names: string[], last: State | null) {
     const since = `${new Date(midnight).toISOString().slice(0, 19)}Z`
     // First in line, so they still get through when GitHub's limit is nearly reached.
     const asked = Promise.all([search("is:issue"), search("is:issue is:closed")])
-    const reading = reposAt ? null : readRepos()
+    const reading = reposAt ? null : tryRepos()
     // Who waits for it gets the error below.
     reading?.catch(() => {})
     const counting = Date.now() - totalAt > (token ? 60_000 : 120_000) ? readTotal(since).catch(() => {}) : null
@@ -222,7 +240,7 @@ export function readAccounts(names: string[], last: State | null) {
       if (show && !reposAt) show(build())
       await reading
       show?.(build())
-    } else if (old > (token ? 300_000 : 600_000) || (change !== newest && old > 60_000 && (token || coreLeft > 20))) await readRepos().catch(() => {})
+    } else if (old > keep() || (change !== newest && old > 60_000 && (token || coreLeft > 20))) await tryRepos().catch(() => {})
     newest = change
     await counting
     await readComments([...new Map([...updated.items, ...closed.items].map((i) => [i.html_url, i])).values()]).catch(() => {})
@@ -259,7 +277,11 @@ export function readAccounts(names: string[], last: State | null) {
         updates: updated.items.map(toIssue),
         closed: closed.items.map(toIssue).sort((a, b) => b.closedAt!.localeCompare(a.closedAt!)),
         total,
-        note: inexact ? "The numbers per repo include pull requests. A token makes them exact." : undefined,
+        note: behind
+          ? "GitHub answers only so many questions an hour, so the numbers per repo are behind. A token solves that."
+          : inexact
+            ? "The numbers per repo include pull requests. A token makes them exact."
+            : undefined,
       }
     }
   }
