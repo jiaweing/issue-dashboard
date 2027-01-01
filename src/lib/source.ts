@@ -72,9 +72,12 @@ export function useIssues(board: string) {
     let known = saved && keysIn(saved.state)
     const readNames = board ? readAccounts(board.split("+"), saved?.state ?? null) : null
 
+    function showPart(state: State) {
+      if (!stopped) setLast({ board, v: "", state })
+    }
     async function read() {
       try {
-        const next: Answer = readNames ? { at: new Date().toISOString(), error: null, v: "", state: await readNames() } : await readFeed(version)
+        const next: Answer = readNames ? { at: new Date().toISOString(), error: null, v: "", state: await readNames(known ? undefined : showPart) } : await readFeed(version)
         if (stopped) return
         setAnswer(next)
         setOffline(false)

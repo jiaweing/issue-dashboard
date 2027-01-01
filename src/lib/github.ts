@@ -134,22 +134,21 @@ export function readAccounts(names: string[], last: State | null) {
       }
       inexact = false
     } else {
-      for (const name of names) {
+      const readNames = names.map(async (name) => {
         for (let page = 1; page <= 2; page++) {
           const list = await ask(`/users/${name}/repos?per_page=100&sort=updated&page=${page}`)
           for (const r of list) if (r.has_issues && !r.archived) found.push({ name: r.full_name, url: r.html_url, isPrivate: r.private, open: r.open_issues_count })
           if (list.length < 100) break
         }
+      })
+      // GitHub counts pull requests as issues here, so they are taken off again. Three pages of them are enough to ask for.
+      const readPulls = async () => {
+        const first = await search("is:pr is:open")
+        const pages = Math.min(3, Math.ceil(first.total_count / 100))
+        const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => search("is:pr is:open", 100, i + 2)))
+        return { all: first.total_count, pulls: [first, ...rest].flatMap((part) => part.items) }
       }
-      // GitHub counts pull requests as issues here, so they are taken off again.
-      const pulls: Found[] = []
-      let all = 0
-      for (let page = 1; page <= 3; page++) {
-        const part = await search("is:pr is:open", 100, page)
-        all = part.total_count
-        pulls.push(...part.items)
-        if (part.items.length < 100) break
-      }
+      const [{ all, pulls }] = await Promise.all([readPulls(), ...readNames])
       inexact = all > pulls.length
       if (!inexact) for (const p of pulls) {
         const repo = found.find((r) => r.name === repoOf(p))
@@ -188,7 +187,7 @@ export function readAccounts(names: string[], last: State | null) {
     const perRepo = new Map<string, Found[]>()
     for (const i of wanted) perRepo.set(repoOf(i), [...(perRepo.get(repoOf(i)) ?? []), i])
     const busiest = [...perRepo].sort((a, b) => b[1].length - a[1].length).slice(0, 3)
-    for (const [repo, issues] of busiest) {
+    const readRepo = async ([repo, issues]: [string, Found[]]) => {
       // The rest is for the issues that somebody opens.
       if (coreLeft < 25) return
       const list = await ask(`/repos/${repo}/issues/comments?sort=created&direction=desc&per_page=100`, { accept: "application/vnd.github.text+json" })
@@ -199,52 +198,67 @@ export function readAccounts(names: string[], last: State | null) {
       }
       for (const i of issues) comments.set(i.html_url, { at: i.updated_at, comment: first.get(i.number) ?? comments.get(i.html_url)?.comment ?? null })
     }
+    await Promise.all(busiest.map(readRepo))
   }
 
-  return async function look(): Promise<State> {
+  // `show` gets what is there already during the first look at an account, which takes a while.
+  return async function look(show?: (state: State) => void): Promise<State> {
     const token = !!readToken()
     const midnight = new Date().setHours(0, 0, 0, 0)
     const since = `${new Date(midnight).toISOString().slice(0, 19)}Z`
+    const isFirst = !reposAt
+    const reading = isFirst ? readRepos() : null
+    // Who waits for it gets the error below.
+    reading?.catch(() => {})
+    const counting = Date.now() - totalAt > (token ? 60_000 : 120_000) ? readTotal(since).catch(() => {}) : null
     const [updated, closed] = await Promise.all([search("is:issue"), search("is:issue is:closed")])
     const change = `${updated.items[0]?.html_url} ${updated.items[0]?.state} ${updated.total_count}`
     const old = Date.now() - reposAt
     // The first look needs everything. Later ones go on with what there is.
-    if (!reposAt) await readRepos()
-    else if (old > (token ? 300_000 : 600_000) || (change !== newest && old > 60_000 && (token || coreLeft > 20))) await readRepos().catch(() => {})
+    if (reading) {
+      await counting
+      if (show && !reposAt) show(build())
+      await reading
+      show?.(build())
+    } else if (old > (token ? 300_000 : 600_000) || (change !== newest && old > 60_000 && (token || coreLeft > 20))) await readRepos().catch(() => {})
     newest = change
-    if (Date.now() - totalAt > (token ? 60_000 : 120_000)) await readTotal(since).catch(() => {})
-    const all = [...updated.items, ...closed.items]
-    await readComments([...new Map(all.map((i) => [i.html_url, i])).values()]).catch(() => {})
+    await counting
+    await readComments([...new Map([...updated.items, ...closed.items].map((i) => [i.html_url, i])).values()]).catch(() => {})
+    return build()
 
-    const toIssue = (i: Found): Issue => ({
-      repo: repoOf(i),
-      number: i.number,
-      title: i.title,
-      url: i.html_url,
-      state: i.state === "open" ? "OPEN" : "CLOSED",
-      what: i.state === "closed" && near(i.closed_at, i.updated_at) ? "closed" : near(i.created_at, i.updated_at) ? "opened" : "updated",
-      updatedAt: i.updated_at,
-      closedAt: i.closed_at,
-      ...who(i.user),
-      labels: tags(i.labels),
-      comments: i.comments,
-      comment: comments.get(i.html_url)?.comment ?? null,
-    })
-    const today = (time: string | null) => !!time && Date.parse(time) >= midnight
-    const inRepo = (list: Found[], name: string) => list.filter((i) => repoOf(i) === name)
-    const known = new Set(repos.map((r) => r.name))
-    const missing = [...new Set(all.map(repoOf))].filter((name) => !known.has(name)).map((name) => ({ name, url: `https://github.com/${name}`, isPrivate: false, open: inRepo(updated.items, name).filter((i) => i.state === "open").length }))
-    return {
-      repos: [...repos, ...missing]
-        .map((r) => {
-          const own = inRepo(updated.items, r.name)
-          return { ...r, updatedAt: own[0]?.updated_at ?? "", opened: own.filter((i) => today(i.created_at)).length, closed: inRepo(closed.items, r.name).filter((i) => today(i.closed_at)).length }
-        })
-        .filter((r) => r.open || r.updatedAt),
-      updates: updated.items.map(toIssue),
-      closed: closed.items.map(toIssue).sort((a, b) => b.closedAt!.localeCompare(a.closedAt!)),
-      total,
-      note: inexact ? "The numbers per repo include pull requests. A token makes them exact." : undefined,
+    function build(): State {
+      const all = [...updated.items, ...closed.items]
+
+      const toIssue = (i: Found): Issue => ({
+        repo: repoOf(i),
+        number: i.number,
+        title: i.title,
+        url: i.html_url,
+        state: i.state === "open" ? "OPEN" : "CLOSED",
+        what: i.state === "closed" && near(i.closed_at, i.updated_at) ? "closed" : near(i.created_at, i.updated_at) ? "opened" : "updated",
+        updatedAt: i.updated_at,
+        closedAt: i.closed_at,
+        ...who(i.user),
+        labels: tags(i.labels),
+        comments: i.comments,
+        comment: comments.get(i.html_url)?.comment ?? null,
+      })
+      const today = (time: string | null) => !!time && Date.parse(time) >= midnight
+      const inRepo = (list: Found[], name: string) => list.filter((i) => repoOf(i) === name)
+      const known = new Set(repos.map((r) => r.name))
+      const missing = [...new Set(all.map(repoOf))].filter((name) => !known.has(name)).map((name) => ({ name, url: `https://github.com/${name}`, isPrivate: false, open: inRepo(updated.items, name).filter((i) => i.state === "open").length }))
+      return {
+        repos: [...repos, ...missing]
+          .map((r) => {
+            const own = inRepo(updated.items, r.name)
+            return { ...r, updatedAt: own[0]?.updated_at ?? "", opened: own.filter((i) => today(i.created_at)).length, closed: inRepo(closed.items, r.name).filter((i) => today(i.closed_at)).length }
+          })
+          .filter((r) => r.open || r.updatedAt),
+        updates: updated.items.map(toIssue),
+        closed: closed.items.map(toIssue).sort((a, b) => b.closedAt!.localeCompare(a.closedAt!)),
+        total,
+        note: inexact ? "The numbers per repo include pull requests. A token makes them exact." : undefined,
+      }
     }
   }
 }

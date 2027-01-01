@@ -73,7 +73,7 @@ function firstRoute(): Route {
 }
 
 const someday = new Date().toISOString()
-const sampleIssue = (i: number): Issue => ({ repo: "owner/repository", number: 1000 + i, title: "A short line that says what the issue is about", url: `#${i}`, state: "OPEN", what: "opened", updatedAt: someday, closedAt: someday, comments: 2 })
+const sampleIssue = (i: number): Issue => ({ repo: `owner/repository-${i}`, number: 1000 + i, title: "A short line that says what the issue is about", url: `#${i}`, state: "OPEN", what: "opened", updatedAt: someday, closedAt: someday, comments: 2 })
 const sample: State = {
   repos: Array.from({ length: 12 }, (_, i) => ({ name: `owner/repository-${i}`, url: `#r${i}`, isPrivate: false, open: 120, updatedAt: "", opened: 4, closed: 9 })),
   updates: Array.from({ length: 12 }, (_, i) => sampleIssue(i)),
@@ -516,7 +516,7 @@ export default function App() {
             )}
 
             <Pictures>
-              <main className={cn("min-h-0 flex-1", wide ? "[&>div]:h-full [&>div>div]:h-full" : "-mx-2")} {...(isPhone && swipe)}>
+              <main className={cn("min-h-0 flex-1", wide ? "[&>div]:h-full [&>div>div]:h-full [&_[skullet-ghost]]:h-full [&_[skullet-loading]]:h-full" : "-mx-2")} {...(isPhone && swipe)}>
                 <Skeleton data={state} sample={sample} label="Loading issues">
                   {(data) => {
                     const found = data === state && lists ? lists : listsOf(data, DEFAULTS)
