@@ -80,7 +80,7 @@ export default {
       return json({ ok: true }, { headers: { "set-cookie": `view=${env.VIEW_KEY}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict` } })
     }
     if (url.pathname === "/api/push" && req.method === "POST") {
-      if (!(await same(req.headers.get("authorization") ?? "", `Bearer ${env.PUSH_KEY}`))) return json({ ok: false }, { status: 401 })
+      if (!env.PUSH_KEY || !(await same(req.headers.get("authorization") ?? "", `Bearer ${env.PUSH_KEY}`))) return json({ ok: false }, { status: 401 })
       return json(await board.push(await req.json()))
     }
     if (PAGES.includes(url.pathname)) return env.ASSETS.fetch(new Request(new URL("/", url), req))

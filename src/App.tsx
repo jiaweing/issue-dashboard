@@ -244,7 +244,7 @@ function PhoneLink({ url }: { url: string }) {
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button variant="outline">
+        <Button variant="outline" className="max-md:hidden">
           <SmartphoneIcon />
           Phone
         </Button>
@@ -327,7 +327,7 @@ export default function App() {
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-[1600px] flex-col gap-4 p-4 lg:h-dvh lg:p-6">
-      <header className="flex items-center gap-3">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="flex items-baseline gap-2">
           <span className="text-3xl font-semibold tracking-tight tabular-nums">{state ? total : "–"}</span>
           <span className="text-sm">open</span>
