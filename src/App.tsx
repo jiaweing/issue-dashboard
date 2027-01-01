@@ -36,11 +36,14 @@ type Route = { board: string; page: Page; target: Target | null; from: string }
 
 const START = "issues-board"
 const startBoard = () => localStorage.getItem(START) ?? import.meta.env.VITE_ACCOUNTS ?? ""
-const pathFor = (board: string, page: Page) => (board ? `/@${board}` : "") + PAGES[page] || "/"
+const pathFor = (board: string, page: Page) => (board ? `/${board}` : "") + PAGES[page] || "/"
+// Some hosts write a + as %2B.
+const addressNow = () => location.pathname.replace(/%2B/gi, "+")
 
 // An open issue has its own address. The history entry remembers the list behind it and how far back that is.
 function routeNow(): Route {
-  const list = /^(?:\/@([\w+-]+))?(?:\/(updates|closed))?\/?$/.exec(location.pathname)
+  // "/vercel/closed" is a list of an account, "/closed" one of this site.
+  const list = /^\/(?:(?!(?:updates|closed)\/?$)([\w+-]+)\/?)?(updates|closed)?\/?$/.exec(addressNow())
   const found = /^\/([\w.-]+\/[\w.-]+)\/(\d+)$/.exec(location.pathname)
   const page: Page = list ? ((list[2] as Page) ?? "repos") : (history.state?.page ?? (found ? "updates" : "repos"))
   return {
@@ -55,6 +58,7 @@ function firstRoute(): Route {
   if (location.hash.startsWith("#key=")) localStorage.removeItem(START)
   const route = routeNow()
   const own = startBoard()
+  if (addressNow() !== location.pathname) history.replaceState(history.state, "", addressNow())
   if (!route.board && own && !route.target) {
     history.replaceState(null, "", pathFor(own, route.page))
     return { ...route, board: own }
