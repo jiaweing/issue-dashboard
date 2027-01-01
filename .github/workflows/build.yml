@@ -1,0 +1,29 @@
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install
+      - name: Types and build
+        run: |
+          bun run typecheck & t=$!
+          bun run build & b=$!
+          wait $t; tc=$?
+          wait $b; bc=$?
+          exit $((tc + bc))
+        shell: bash --noprofile --norc {0}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: |
+            dist
+            bun.lock
