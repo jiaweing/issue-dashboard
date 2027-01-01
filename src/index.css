@@ -97,3 +97,79 @@
     @apply bg-background text-foreground antialiased;
   }
 }
+
+/* Text that GitHub already turned into HTML. */
+@layer components {
+  .prose-issue {
+    @apply text-sm leading-relaxed wrap-anywhere;
+
+    > * + *,
+    li > * + *,
+    blockquote > * + *,
+    details > * + * {
+      @apply mt-3;
+    }
+    :is(h1, h2, h3, h4, h5, h6) {
+      @apply text-sm font-semibold;
+    }
+    > * + :is(h1, h2, h3, h4, h5, h6) {
+      @apply mt-5;
+    }
+    h1 {
+      @apply text-base;
+    }
+    a {
+      @apply underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground;
+    }
+    ul {
+      @apply list-disc pl-5;
+    }
+    ol {
+      @apply list-decimal pl-5;
+    }
+    li + li {
+      @apply mt-1;
+    }
+    .contains-task-list {
+      @apply list-none pl-0;
+    }
+    .task-list-item-checkbox {
+      @apply mr-2 align-middle;
+    }
+    code,
+    tt {
+      @apply rounded-sm bg-foreground/5 px-1 py-0.5 font-mono text-[0.9em];
+    }
+    pre {
+      @apply overflow-x-auto rounded-md bg-foreground/5 p-3 wrap-normal;
+
+      code {
+        @apply bg-transparent p-0;
+      }
+    }
+    blockquote {
+      @apply rounded-md bg-foreground/5 px-3 py-2 text-muted-foreground;
+    }
+    table {
+      @apply block overflow-x-auto wrap-normal;
+    }
+    :is(th, td) {
+      @apply px-3 py-1.5 text-left align-top;
+    }
+    th {
+      @apply font-medium;
+    }
+    tr:nth-child(even) td {
+      @apply bg-foreground/5;
+    }
+    :is(img, video) {
+      @apply inline-block h-auto max-w-full rounded-md;
+    }
+    hr {
+      @apply my-5 border-0;
+    }
+    summary {
+      @apply cursor-pointer font-medium;
+    }
+  }
+}

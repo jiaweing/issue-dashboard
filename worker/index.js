@@ -1,26 +1,39 @@
 // Keeps the newest numbers that the PC sends, and serves them to the page.
 // Visitors see public repos. A device that opened the private link once sees all of them.
+// One issue with its comments is asked from the PC over a socket that the PC keeps open.
 import { DurableObject } from "cloudflare:workers"
 
 const WATCH_MS = 45_000
-const PAGES = ["/updates", "/closed"]
+const KEEP_MS = 60_000
+const ANSWER_MS = 20_000
+const PUBLIC_PER_MINUTE = 20
+const PAGE = /^\/(updates|closed|[\w.-]+\/[\w.-]+\/\d+)$/
 
 export class Board extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
     this.seen = 0
+    this.kept = new Map() // one issue -> { until, answer }
+    this.waiting = new Map() // question id -> resolve
+    this.asked = [] // times of questions from visitors
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"))
     ctx.blockConcurrencyWhile(async () => {
       this.meta = (await ctx.storage.get("meta")) ?? { at: null, error: null, v: "" }
       this.full = (await ctx.storage.get("full")) ?? null
       this.open = (await ctx.storage.get("open")) ?? null
+      this.learn(this.full ? JSON.parse(this.full).repos : [])
     })
+  }
+
+  learn(repos) {
+    this.isPrivate = new Map(repos.map((r) => [r.name, r.isPrivate]))
   }
 
   async push({ idle, at, error, v, state }) {
     if (!idle) {
       if (state) {
-        const hidden = new Set(state.repos.filter((r) => r.isPrivate).map((r) => r.name))
-        const shown = (list) => list.filter((i) => !hidden.has(i.repo))
+        this.learn(state.repos)
+        const shown = (list) => list.filter((i) => this.isPrivate.get(i.repo) === false)
         this.full = JSON.stringify(state)
         this.open = JSON.stringify({
           repos: state.repos.filter((r) => !r.isPrivate),
@@ -50,6 +63,58 @@ export class Board extends DurableObject {
     const state = all ? this.full : this.open
     return known === v || !state ? head : `${head.slice(0, -1)},"state":${state}}`
   }
+
+  // A private repo and one that is not on the list get the same answer.
+  async issue(all, repo, number, before, at) {
+    const isPrivate = this.isPrivate.get(repo)
+    if (isPrivate === undefined || (isPrivate && !all)) return { status: 404 }
+
+    const now = Date.now()
+    for (const [key, entry] of this.kept) if (entry.until < now) this.kept.delete(key)
+    const key = [repo, number, before, at].join(" ")
+    const kept = this.kept.get(key)
+    if (kept) return kept.answer
+
+    if (!all) {
+      this.asked = this.asked.filter((t) => now - t < 60_000)
+      if (this.asked.length >= PUBLIC_PER_MINUTE) return { status: 429 }
+      this.asked.push(now)
+    }
+    const answer = this.ask({ repo, number, before })
+    this.kept.set(key, { until: now + KEEP_MS, answer })
+    const result = await answer
+    if (result.status !== 200) this.kept.delete(key)
+    return result
+  }
+
+  ask(question) {
+    const pc = this.ctx.getWebSockets().filter((s) => s.readyState === WebSocket.OPEN).at(-1)
+    if (!pc) return Promise.resolve({ status: 503 })
+    const id = crypto.randomUUID()
+    return new Promise((resolve) => {
+      const done = (answer) => {
+        clearTimeout(timer)
+        this.waiting.delete(id)
+        resolve(answer)
+      }
+      const timer = setTimeout(() => done({ status: 504 }), ANSWER_MS)
+      this.waiting.set(id, done)
+      pc.send(JSON.stringify({ id, ...question }))
+    })
+  }
+
+  // The PC connects here. The caller already checked its key.
+  fetch() {
+    const { 0: client, 1: server } = new WebSocketPair()
+    for (const old of this.ctx.getWebSockets()) old.close(1000, "replaced")
+    this.ctx.acceptWebSocket(server)
+    return new Response(null, { status: 101, webSocket: client })
+  }
+
+  webSocketMessage(_, text) {
+    const { id, status, body } = JSON.parse(text)
+    this.waiting.get(id)?.({ status, body })
+  }
 }
 
 async function same(a, b) {
@@ -69,10 +134,19 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url)
     const board = env.BOARD.get(env.BOARD.idFromName("main"))
+    const seesAll = () => same(/(?:^|;\s*)view=([^;]+)/.exec(req.headers.get("cookie") ?? "")?.[1], env.VIEW_KEY)
+    const isPc = async () => !!env.PUSH_KEY && same(req.headers.get("authorization") ?? "", `Bearer ${env.PUSH_KEY}`)
 
     if (url.pathname === "/api/state" && req.method === "GET") {
-      const cookie = /(?:^|;\s*)view=([^;]+)/.exec(req.headers.get("cookie") ?? "")?.[1]
-      return json(await board.read(await same(cookie, env.VIEW_KEY), url.searchParams.get("v")))
+      return json(await board.read(await seesAll(), url.searchParams.get("v")))
+    }
+    if (url.pathname === "/api/issue" && req.method === "GET") {
+      const [repo, number, before, at] = ["repo", "number", "before", "at"].map((k) => url.searchParams.get(k) ?? "")
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[1-9]\d{0,8}$/.test(number) || !/^[\w=+/:-]{0,200}$/.test(before) || !/^[\dTZ:.-]{0,30}$/.test(at)) {
+        return json({ ok: false }, { status: 400 })
+      }
+      const answer = await board.issue(await seesAll(), repo, Number(number), before, at)
+      return answer.status === 200 ? json(answer.body) : json({ ok: false }, { status: answer.status })
     }
     if (url.pathname === "/api/unlock" && req.method === "POST") {
       const { key } = await req.json().catch(() => ({}))
@@ -80,10 +154,15 @@ export default {
       return json({ ok: true }, { headers: { "set-cookie": `view=${env.VIEW_KEY}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict` } })
     }
     if (url.pathname === "/api/push" && req.method === "POST") {
-      if (!env.PUSH_KEY || !(await same(req.headers.get("authorization") ?? "", `Bearer ${env.PUSH_KEY}`))) return json({ ok: false }, { status: 401 })
+      if (!(await isPc())) return json({ ok: false }, { status: 401 })
       return json(await board.push(await req.json()))
     }
-    if (PAGES.includes(url.pathname)) return env.ASSETS.fetch(new Request(new URL("/", url), req))
+    if (url.pathname === "/api/live") {
+      if (!(await isPc())) return json({ ok: false }, { status: 401 })
+      if (req.headers.get("upgrade") !== "websocket") return json({ ok: false }, { status: 426 })
+      return board.fetch(req)
+    }
+    if (PAGE.test(url.pathname)) return env.ASSETS.fetch(new Request(new URL("/", url), req))
     return env.ASSETS.fetch(req)
   },
 }

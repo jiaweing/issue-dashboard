@@ -1,5 +1,6 @@
 // Runs on the PC. Reads GitHub with the signed-in `gh` account, serves the page on localhost,
-// and sends the numbers to the Worker. The GitHub login never leaves this PC.
+// and sends the numbers to the Worker. The Worker asks for single issues over a socket.
+// The GitHub login never leaves this PC.
 // No dependencies. Asks GitHub every 15 seconds while a page is open somewhere, else every 5 minutes.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -17,6 +18,8 @@ const WATCH_MS = 45_000;
 const DISCOVER_MS = 10 * 60_000;
 const TODAY_MS = 2 * 60_000;
 const WEEK_MS = 7 * 86_400_000;
+const BEAT_MS = 30_000;
+const SNIPPET = 240;
 const run = promisify(execFile);
 const here = fileURLToPath(new URL('.', import.meta.url));
 const dist = join(here, 'dist');
@@ -40,6 +43,7 @@ let siteHas = '';
 let siteDown = false;
 let busy = false;
 let discovering = false;
+const extras = new Map(); // issue id -> { at, labels, comments, comment }
 
 async function readToken() {
   const { stdout } = await run('gh', ['auth', 'token'], { windowsHide: true });
@@ -120,7 +124,72 @@ function toItem(repo, n) {
     n.state === 'CLOSED' && near(n.closedAt, n.updatedAt) ? 'closed'
     : near(n.createdAt, n.updatedAt) ? 'opened'
     : 'updated';
-  return { repo, number: n.number, title: n.title, url: n.url, state: n.state, what, updatedAt: n.updatedAt, closedAt: n.closedAt };
+  const { labels = [], comments = 0, comment = null } = extras.get(n.id) ?? {};
+  return { repo, number: n.number, title: n.title, url: n.url, state: n.state, what, updatedAt: n.updatedAt, closedAt: n.closedAt, labels, comments, comment };
+}
+
+const tags = (labels) => (labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color }));
+const by = (author) => author?.login ?? 'ghost';
+
+// Labels and the newest comment. Only for issues that are new or changed, so it costs almost nothing.
+async function readExtras(issues) {
+  const all = new Map(issues.map((n) => [n.id, n.updatedAt]));
+  for (const id of extras.keys()) if (!all.has(id)) extras.delete(id);
+  const ids = [...all].filter(([id, at]) => extras.get(id)?.at !== at).map(([id]) => id);
+  const parts = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100));
+  const next = async () => {
+    for (let part = parts.shift(); part; part = parts.shift()) {
+      const { nodes } = await gql(
+        `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Issue { id labels(first: 10) { nodes { name color } }
+          comments(last: 1) { totalCount nodes { author { login } createdAt bodyText } } } } }`,
+        { ids: part },
+      );
+      for (const n of nodes) {
+        if (!n?.id) continue;
+        const c = n.comments.nodes[0];
+        const text = c?.bodyText.replace(/\s+/g, ' ').trim() ?? '';
+        extras.set(n.id, {
+          at: all.get(n.id),
+          labels: tags(n.labels),
+          comments: n.comments.totalCount,
+          comment: text ? { by: by(c.author), at: c.createdAt, text: text.length > SNIPPET ? `${text.slice(0, SNIPPET)}…` : text } : null,
+        });
+      }
+    }
+  };
+  await Promise.all([next(), next(), next()]);
+}
+
+// GitHub's own HTML without the notes it keeps for its own scripts.
+const bare = (html) => html.replace(/<[a-z][^>]*>/gi, (tag) => tag.replace(/ data-[\w-]+="[^"]*"/g, ''));
+
+// One issue with its newest comments, or with older ones before a cursor. Only repos on the list.
+async function readIssue({ repo, number, before }) {
+  if (!state?.repos.some((r) => r.name === repo)) return { status: 404 };
+  const [owner, name] = repo.split('/');
+  try {
+    const { repository } = await gql(
+      `query($owner: String!, $name: String!, $number: Int!, $before: String) { repository(owner: $owner, name: $name) { issue(number: $number) {
+        title url state createdAt closedAt bodyHTML author { login } labels(first: 20) { nodes { name color } }
+        comments(last: 30, before: $before) { totalCount pageInfo { hasPreviousPage startCursor }
+          nodes { id author { login } createdAt url bodyHTML } } } } }`,
+      { owner, name, number: Number(number), before: before || null },
+    );
+    const n = repository?.issue;
+    if (!n) return { status: 404 };
+    return {
+      status: 200,
+      body: JSON.stringify({
+        title: n.title, url: n.url, state: n.state, by: by(n.author), createdAt: n.createdAt, closedAt: n.closedAt, html: bare(n.bodyHTML), labels: tags(n.labels),
+        total: n.comments.totalCount,
+        before: n.comments.pageInfo.hasPreviousPage ? n.comments.pageInfo.startCursor : null,
+        comments: n.comments.nodes.map((c) => ({ id: c.id, by: by(c.author), at: c.createdAt, url: c.url, html: bare(c.bodyHTML) })),
+      }),
+    };
+  } catch (e) {
+    log('issue:', e.message);
+    return { status: 502 };
+  }
 }
 
 async function poll() {
@@ -134,13 +203,14 @@ async function poll() {
           open: issues(states: OPEN) { totalCount }
           recent: issues(first: 30, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...I } }
           closed: issues(first: 30, states: CLOSED, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...I } } } } }
-      fragment I on Issue { number title url state createdAt updatedAt closedAt }`,
+      fragment I on Issue { id number title url state createdAt updatedAt closedAt }`,
       { ids: repos },
     );
     const list = data.nodes.filter((r) => r?.open && r.recent?.nodes && r.closed?.nodes);
     if (Date.now() - lastToday > TODAY_MS) {
       await countToday(list.map((r) => r.nameWithOwner)).catch((e) => log('today:', e.message));
     }
+    await readExtras(list.flatMap((r) => [...r.recent.nodes, ...r.closed.nodes]).filter(Boolean)).catch((e) => log('comments:', e.message));
     const items = (key) => list.flatMap((r) => r[key].nodes.filter(Boolean).map((n) => toItem(r.nameWithOwner, n)));
     state = {
       repos: list
@@ -187,6 +257,35 @@ async function sync(polled) {
   }
 }
 
+// Keeps a socket to the Worker open, so the page can ask for one issue at any time.
+function listen(wait = 2_000) {
+  if (!keys) return;
+  const socket = new WebSocket(`${SITE.replace('http', 'ws')}/api/live`, { headers: { authorization: `Bearer ${keys.push}` } });
+  let heard = Date.now();
+  let over = false;
+  const beat = setInterval(() => {
+    if (Date.now() - heard > 2.5 * BEAT_MS) return end();
+    if (socket.readyState === WebSocket.OPEN) socket.send('ping');
+  }, BEAT_MS);
+  function end() {
+    if (over) return;
+    over = true;
+    clearInterval(beat);
+    socket.close();
+    setTimeout(listen, wait, Math.min(wait * 2, 60_000));
+  }
+  socket.onopen = () => { heard = Date.now(); wait = 2_000; };
+  socket.onclose = end;
+  socket.onerror = end;
+  socket.onmessage = async ({ data }) => {
+    heard = Date.now();
+    if (data === 'pong') return;
+    const question = JSON.parse(data);
+    const answer = await readIssue(question);
+    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ id: question.id, ...answer }));
+  };
+}
+
 async function turn() {
   if (busy) return;
   busy = true;
@@ -216,7 +315,12 @@ createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     return res.end(JSON.stringify({ ...meta, phone: keys ? `${SITE}/#key=${keys.view}` : undefined, state: same || !state ? undefined : state }));
   }
-  const name = ['/', '/updates', '/closed'].includes(url.pathname) ? 'index.html' : url.pathname;
+  if (url.pathname === '/api/issue') {
+    const { status, body } = await readIssue(Object.fromEntries(url.searchParams));
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(body ?? '{"ok":false}');
+  }
+  const name = /^\/(updates|closed|[\w.-]+\/[\w.-]+\/\d+)?$/.test(url.pathname) ? 'index.html' : url.pathname;
   const file = normalize(join(dist, name));
   const body = file.startsWith(dist + sep) ? await readFile(file).catch(() => null) : null;
   if (!body) return res.writeHead(404).end();
@@ -225,5 +329,6 @@ createServer(async (req, res) => {
 }).listen(PORT, '127.0.0.1', () => {
   console.log(`http://localhost:${PORT}`);
   turn();
+  listen();
   setInterval(turn, POLL_MS);
 });
