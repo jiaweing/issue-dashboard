@@ -522,7 +522,7 @@ export default function App() {
             )}
 
             <Pictures>
-              <main className={cn("min-h-0 flex-1", wide ? "[&>div]:h-full [&>div>div]:h-full [&_[skullet-ghost]]:h-full [&_[skullet-loading]]:h-full" : "-mx-2")} {...(isPhone && swipe)}>
+              <main className={cn("min-h-0 flex-1", wide ? "overflow-clip [overflow-clip-margin:4px] [&>div]:h-full [&>div>div]:h-full [&_[skullet-ghost]]:h-full [&_[skullet-loading]]:h-full" : "-mx-2")} {...(isPhone && swipe)}>
                 <Skeleton data={state} sample={sample} label="Loading issues">
                   {(data) => {
                     const found = data === state && lists ? lists : listsOf(data, DEFAULTS)

@@ -169,7 +169,7 @@ export function BoardForm({ board, onBoard, className }: { board: string; onBoar
       <div className="space-y-2">
         <Label htmlFor="board-token">
           Token
-          <a href="https://github.com/settings/tokens/new?description=Issues&scopes=repo" target="_blank" rel="noopener noreferrer" className="ml-auto text-xs font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground">
+          <a href="https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=read&pull_requests=read&metadata=read" target="_blank" rel="noopener noreferrer" className="ml-auto text-xs font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground">
             Create one
           </a>
         </Label>

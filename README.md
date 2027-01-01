@@ -32,7 +32,7 @@ Every open issue, update and close across all your GitHub repos on one live page
 
 ## Private repos
 
-Add a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with read access to Issues, Pull requests and Metadata under the account button. It stays in your browser and goes only to GitHub.
+Add a [read-only token](https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=read&pull_requests=read&metadata=read) under the account button. It stays in your browser and goes only to GitHub.
 
 Without a token GitHub allows 10 searches a minute for each visitor, so the page looks every 30 seconds. With one it looks every 10.
 
