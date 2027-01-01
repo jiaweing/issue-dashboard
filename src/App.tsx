@@ -168,7 +168,7 @@ function Row({ href, fresh, children }: { href: string; fresh: boolean; children
       target="_blank"
       rel="noopener noreferrer"
       className={cn(
-        "flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm outline-none hover:bg-foreground/5 focus-visible:ring-[3px] focus-visible:ring-ring/50",
         fresh && "motion-safe:animate-fresh",
       )}
     >
@@ -197,9 +197,9 @@ function Column({ title, count, active, children }: { title: string; count: numb
   return (
     <section
       aria-label={title}
-      className={cn("min-h-0 flex-col lg:flex lg:overflow-hidden lg:rounded-xl lg:border lg:bg-card", active ? "flex" : "hidden")}
+      className={cn("min-h-0 flex-col lg:flex lg:overflow-hidden lg:rounded-xl lg:bg-muted/50 dark:lg:bg-card", active ? "flex" : "hidden")}
     >
-      <h2 className="hidden shrink-0 border-b px-4 py-3 text-sm font-medium lg:block">{title}</h2>
+      <h2 className="hidden shrink-0 px-4 pt-4 pb-2 text-sm font-medium lg:block">{title}</h2>
       <div className="min-h-0 flex-1 p-1 lg:overflow-y-auto">
         {count ? children : <p className="px-3 py-8 text-center text-sm text-muted-foreground">Nothing matches the filters.</p>}
       </div>
@@ -225,7 +225,7 @@ function ThemeToggle() {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"))
   return (
     <Button
-      variant="outline"
+      variant="secondary"
       size="icon"
       className="max-md:size-11"
       aria-label={dark ? "Use light mode" : "Use dark mode"}
@@ -244,7 +244,7 @@ function PhoneLink({ url }: { url: string }) {
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button variant="outline" className="max-md:hidden">
+        <Button variant="secondary" className="max-md:hidden">
           <SmartphoneIcon />
           Phone
         </Button>
@@ -340,7 +340,7 @@ export default function App() {
           </span>
         )}
         <span className="ml-auto flex items-center gap-2">
-          <Badge variant="outline" role="status" className={cn("gap-1.5 font-normal", status.bad && "text-destructive")}>
+          <Badge variant="secondary" role="status" className={cn("gap-1.5 font-normal", status.bad && "text-destructive")}>
             <span className={cn("size-1.5 rounded-full", status.bad ? "bg-destructive" : status.text === "Live" ? "bg-open" : "bg-muted-foreground")} />
             {status.text}
           </Badge>
@@ -357,7 +357,7 @@ export default function App() {
 
         <Drawer>
           <DrawerTrigger asChild>
-            <Button variant="outline" className="h-11 md:hidden">
+            <Button variant="secondary" className="h-11 md:hidden">
               <SlidersHorizontalIcon />
               Filter
               {filters > 0 && <Badge className="px-1.5 tabular-nums">{filters}</Badge>}
