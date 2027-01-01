@@ -151,7 +151,9 @@ export function useIssues(board: string) {
       if (settings.current.speed === "0") plan()
       else ask()
     }
+    const onOnline = () => void ask()
     document.addEventListener("visibilitychange", onShow)
+    window.addEventListener("online", onOnline)
     unlock()
       .catch(() => {})
       .then(() => {
@@ -164,6 +166,7 @@ export function useIssues(board: string) {
       stopped = true
       clearTimeout(timer)
       document.removeEventListener("visibilitychange", onShow)
+      window.removeEventListener("online", onOnline)
     }
   }, [board])
 

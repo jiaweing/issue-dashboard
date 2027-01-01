@@ -10,8 +10,8 @@ Every open issue, update and close across all your GitHub repos on one live page
 </picture>
 
 <p>
-  <img src="docs/issue.png" alt="An issue open next to the lists" width="68.5%">
-  <img src="docs/phone.png" alt="Latest updates on a phone" width="26%">
+  <img src="docs/issue.png" alt="An issue open next to the lists" width="68.5%" align="top">
+  <img src="docs/phone.png" alt="Latest updates on a phone" width="26%" align="top">
 </p>
 
 - New updates light up. You choose the colour, how long it stays and how often the page looks.
