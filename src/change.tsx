@@ -42,7 +42,7 @@ export function ChangeWindow({ listed, onOpen }: { listed: Issue[]; onOpen: (t: 
 
 function Body({ asking, listed, onOpen }: { asking: Asking; listed: Issue[]; onOpen: (t: Target) => void }) {
   if (asking.what === "close") return <Close {...asking} listed={listed} />
-  if (asking.what === "labels" || asking.what === "people") return <Choose what={asking.what} issues={asking.issues} />
+  if ("issues" in asking) return <Choose what={asking.what} issues={asking.issues} />
   if (asking.what === "delete") return <Delete target={asking.target} comment={asking.comment} />
   if (asking.what === "create") return <Create repo={asking.repo} onOpen={onOpen} />
   return <Runs repo={asking.repo} />
