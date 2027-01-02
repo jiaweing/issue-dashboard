@@ -299,7 +299,7 @@ test("the new issue form has the same space everywhere", async ({ page, baseURL 
       if (width > 768) {
         expect([all.x + all.width - button.x - button.width, all.y + all.height - button.y - button.height].map(Math.round)).toEqual([20, 20])
         expect(Math.round(button.y - last.y - last.height)).toBe(16)
-      } else expect(name.y - button.y - button.height).toBeGreaterThanOrEqual(4)
+      } else expect(Math.round(name.y - button.y - button.height)).toBe(16)
     }).toPass()
   }
 })

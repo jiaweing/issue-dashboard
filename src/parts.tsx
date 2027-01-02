@@ -34,7 +34,7 @@ export function Frame({ title, action, footer, onBack, className, children }: { 
         <Title className="min-w-0 flex-1 truncate text-base leading-normal">{title}</Title>
         {action}
       </div>
-      <DrawerBody className={cn("px-4 pt-1.5 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-5 md:pt-2.5", footer ? "md:pb-1" : "md:pb-5", className)}>{children}</DrawerBody>
+      <DrawerBody className={cn("px-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-5 md:pt-2.5", action ? "pt-4" : "pt-1.5", footer ? "md:pb-1" : "md:pb-5", className)}>{children}</DrawerBody>
       {footer && <div className="flex shrink-0 justify-end gap-2 px-4 pt-3 pb-4 md:px-5 md:pb-5">{footer}</div>}
     </>
   )
