@@ -8,6 +8,7 @@ import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/
 import { Tags } from "@/issue-panel"
 import { ago, type Issue, isPlainClick, keyOf, pathOf, type Repo, short } from "@/lib/issues"
 import { useSettings } from "@/lib/settings"
+import { startMarquee } from "@/lib/marquee"
 import { useHold } from "@/lib/touch"
 import { cn } from "@/lib/utils"
 import { MOD, usePhone, type View } from "@/lib/view"
@@ -39,7 +40,7 @@ export const RepoRow = memo(function RepoRow({ repo, fresh, on }: { repo: Repo; 
       data-key={repo.name}
       aria-pressed={on}
       className={cn(
-        "relative isolate flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-left text-sm select-none hover:bg-foreground/5",
+        "relative isolate flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-left text-sm select-none hover:bg-foreground/5 data-menu:bg-foreground/10",
         focus,
         on && "bg-foreground/10 hover:bg-foreground/10",
       )}
@@ -118,7 +119,7 @@ export const IssueItem = memo(function IssueItem({ issue, time, note, fresh, lay
       draggable={false}
       aria-current={on || undefined}
       className={cn(
-        "relative isolate text-sm select-none",
+        "relative isolate text-sm select-none data-menu:bg-foreground/10!",
         focus,
         card
           ? "flex min-w-0 flex-col gap-2 rounded-lg bg-muted/50 p-3 hover:bg-muted lg:bg-background lg:hover:bg-background/60 dark:lg:bg-muted/40 dark:lg:hover:bg-muted/80"
@@ -195,7 +196,9 @@ function between(keys: string[], a: string, b: string) {
 export function usePicks(picked: string[], setPicked: (keys: string[]) => void, press: (key: string, list: string) => void) {
   const anchor = useRef("")
   const range = (list: Element, key: string, add: boolean) => {
-    const keys = between(keysIn(list), anchor.current || key, key)
+    // After a drag or Ctrl A, the range goes on from the first picked row.
+    const from = picked.length && !picked.includes(anchor.current) ? picked[0] : anchor.current
+    const keys = between(keysIn(list), from || key, key)
     setPicked(add ? [...new Set([...picked, ...keys])] : keys)
   }
   return {
@@ -278,6 +281,12 @@ export function Rows({ kind, panel, picks, menu, className, children }: RowsProp
   const phone = usePhone()
   const [key, setKey] = useState("")
   const [held, setHeld] = useState(false)
+  const marked = useRef<HTMLElement>(null)
+  const mark = (row: HTMLElement | null) => {
+    marked.current?.removeAttribute("data-menu")
+    row?.setAttribute("data-menu", "")
+    marked.current = row
+  }
   const hold = useHold((target) => {
     const row = rowOf({ target })
     if (!row) return
@@ -286,14 +295,15 @@ export function Rows({ kind, panel, picks, menu, className, children }: RowsProp
   }, phone)
   return (
     <>
-      <ContextMenu>
+      <ContextMenu onOpenChange={(open) => !open && mark(null)}>
         <ContextMenuTrigger
           asChild
           disabled={phone}
           onContextMenu={(e) => {
             const row = rowOf(e)
-            if (row && !phone) setKey(row.dataset.key!)
-            else e.preventDefault()
+            if (!row || phone) return e.preventDefault()
+            setKey(row.dataset.key!)
+            mark(row)
           }}
         >
           <div data-list={kind} data-panel={panel} className={cn("[-webkit-touch-callout:none]", className)} {...picks} {...hold}>
@@ -481,7 +491,7 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
       <CommandList className="max-md:max-h-none max-md:overflow-visible">
         <CommandEmpty>No {what} has this name.</CommandEmpty>
         {shown.length > 0 && (
-          <CommandGroup>
+          <CommandGroup onPointerDown={(e) => startMarquee(e, picked, onChange, true)}>
             <CommandItem value=" all" onSelect={all} data-tip="Select all" data-keys={`${MOD} A`} className="max-md:min-h-11">
               <Checkbox tabIndex={-1} aria-hidden checked={everything || (shown.some((n) => picked.includes(n)) && "indeterminate")} className="pointer-events-none" />
               All
@@ -491,6 +501,7 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
               <CommandItem
                 key={n}
                 value={n}
+                data-key={n}
                 className="select-none max-md:min-h-11"
                 onSelect={() => {
                   if (shift.current && anchor.current) onChange([...new Set([...picked, ...between(shown, anchor.current, n)])])

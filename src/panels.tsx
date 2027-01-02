@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, ArrowRightIcon, EllipsisIcon, XIcon } from "lucide-react"
-import { Fragment, type ReactNode, useState } from "react"
+import { Fragment, type PointerEvent, type ReactNode, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
@@ -15,11 +15,13 @@ type Props = {
   panels: string[]
   onBoard: (board: Board) => void
   countOf: (panel: string) => number
+  // Pressing the mouse in a list, on a row or beside it.
+  onPress: (e: PointerEvent<HTMLElement>, panel: string) => void
   children: (panel: string) => ReactNode
 }
 
 // The lists side by side on a wide screen. Drag an edge to resize, drag a title to move.
-export function Panels({ board, panels, onBoard, countOf, children }: Props) {
+export function Panels({ board, panels, onBoard, countOf, onPress, children }: Props) {
   const [drag, setDrag] = useState<string | null>(null)
   const [over, setOver] = useState<{ panel: string; after: boolean } | null>(null)
 
@@ -105,6 +107,7 @@ export function Panels({ board, panels, onBoard, countOf, children }: Props) {
                   }}
                   onScroll={(e) => places.set(panel, e.currentTarget.scrollTop)}
                   className="min-h-0 flex-1 overflow-y-auto p-1"
+                  onPointerDown={(e) => onPress(e, panel)}
                 >
                   {children(panel)}
                 </div>

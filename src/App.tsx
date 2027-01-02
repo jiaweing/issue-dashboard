@@ -1,5 +1,5 @@
 import { ChartColumnIcon, Columns3Icon, CopyIcon, LinkIcon, ListFilterIcon, LoaderCircleIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react"
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, type PointerEvent, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { Skeleton, SkeletonBox } from "skullet/react"
 import { Change, IssueItem, IssueMenu, keysIn, LIST_LOOK, linesOf, linksOf, Picker, RepoMenu, RepoRow, Rows, toggled, usePicks } from "@/board"
 import { CommandMenu } from "@/command-menu"
@@ -15,6 +15,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { BoardName, IssuePanel } from "@/issue-panel"
 import { useInstall } from "@/lib/install"
 import { type Issue, keyOf, pathOf, sameIssue, short, type State, type Target } from "@/lib/issues"
+import { isCovered, isOutside, startMarquee } from "@/lib/marquee"
 import { usePager } from "@/lib/pager"
 import { freshKey, useHistory, useIssues } from "@/lib/source"
 import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices } from "@/lib/stats"
@@ -209,6 +210,32 @@ export default function App() {
   }
   const repoPicks = usePicks(repos, pickRepos, pressRepo)
   const issuePicks = usePicks(picked, setPicked, pressIssue)
+
+  const press = (e: PointerEvent<HTMLElement>, panel: string) => (panel === "repos" ? startMarquee(e, repos, pickRepos) : startMarquee(e, picked, setPicked))
+  // A click on nothing clears what is picked, as on a desktop.
+  const clickOutside = useRef<() => void>(() => {})
+  clickOutside.current = () => {
+    if (onStats) return
+    if (picked.length) setPicked([])
+    if (repos.length) pickRepos([])
+  }
+  useEffect(() => {
+    let down = false
+    const onDown = (e: globalThis.PointerEvent) => {
+      // A click that closes a menu or a popover does only that.
+      down = e.pointerType === "mouse" && e.button === 0 && !isCovered() && isOutside(e.target)
+    }
+    const onClick = (e: globalThis.MouseEvent) => {
+      if (down && isOutside(e.target) && !e.ctrlKey && !e.metaKey && !e.shiftKey && !getSelection()?.toString()) clickOutside.current()
+      down = false
+    }
+    addEventListener("pointerdown", onDown, true)
+    addEventListener("click", onClick)
+    return () => {
+      removeEventListener("pointerdown", onDown, true)
+      removeEventListener("click", onClick)
+    }
+  }, [])
 
   const setPanels = (next: string[]) => setLayout((l) => ({ ...l, panels: next }))
   const togglePanel = (id: string) => {
@@ -628,7 +655,7 @@ export default function App() {
                     {(data) => {
                       const found = foundIn(data)
                       return (
-                        <Panels board={layout} panels={shownPanels} onBoard={setLayout} countOf={(panel) => (panel === "repos" ? found.repos.length : issuesOf(panel, found).length)}>
+                        <Panels board={layout} panels={shownPanels} onBoard={setLayout} countOf={(panel) => (panel === "repos" ? found.repos.length : issuesOf(panel, found).length)} onPress={press}>
                           {(panel) => list(panel, found)}
                         </Panels>
                       )
@@ -637,7 +664,7 @@ export default function App() {
                 ) : (
                   <div ref={pager.track} className="relative">
                     {pager.panes.map((pane) => (
-                      <div key={pane.page} {...pane.props}>
+                      <div key={pane.page} {...pane.props} onPointerDown={(e) => pane.page !== "stats" && press(e, pane.page)}>
                         {pane.page === "stats" ? (
                           stats
                         ) : (

@@ -17,7 +17,7 @@ Every open issue, update and close across all your GitHub repos on one live page
 - New updates light up. You choose the colour, how long it stays and how often the page looks.
 - Read an issue with its comments and pictures without leaving the page. Each one has its own address.
 - The latest comment shows under each issue, and in full when you point at it.
-- Click repos to filter, with Ctrl and Shift for several. Open any repo as its own panel.
+- Click repos to filter, or drag over several. Ctrl and Shift work too, and a click on empty space clears. Open any repo as its own panel.
 - Move, resize and close panels. List, cards, grid or compact.
 - Stats of every issue: opened and closed, closing rate against the period before, what is stuck, how old it is and how long closing takes. Filter by repo, label and period, sort every column, see charts or tables.
 - Light, dark and full black.
