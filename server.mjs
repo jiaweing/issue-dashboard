@@ -174,7 +174,9 @@ const github = gitHub(async (path, init) => {
 let mine = { at: 0, list: [] };
 async function writable() {
   if (Date.now() - mine.at > MINE_MS) {
-    const list = await github.ask({ what: 'repos' });
+    // At GitHub's limit the list from before still holds. GitHub itself checks every change.
+    const list = await github.ask({ what: 'repos' }).catch((e) => { if (e.wait && mine.at) return null; throw e; });
+    if (!list) return mine.list;
     mine = { at: Date.now(), list: list.filter((r) => !accounts.length || accounts.includes(r.name.split('/')[0].toLowerCase())) };
   }
   return mine.list;
