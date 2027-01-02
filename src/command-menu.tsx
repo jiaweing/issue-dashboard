@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrowIcon, BookMarkedIcon, ChartColumnIcon, CircleCheckIcon, CircleDotIcon, Columns3Icon, FilterIcon, FilterXIcon, HashIcon, ListFilterIcon, MessageSquareIcon, PaintBucketIcon, PlayIcon, PlusIcon, RotateCcwIcon, SearchIcon, SunMoonIcon, TagIcon, UserPlusIcon, UsersIcon } from "lucide-react"
+import { ArrowDownWideNarrowIcon, ChartColumnIcon, CircleCheckIcon, CircleDotIcon, Columns3Icon, FilterIcon, FilterXIcon, HashIcon, ListFilterIcon, MessageSquareIcon, PaintBucketIcon, PlayIcon, PlusIcon, RotateCcwIcon, SearchIcon, SunMoonIcon, TagIcon, UserPlusIcon, UsersIcon } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -6,15 +6,17 @@ import { Drawer, DrawerContent, DrawerTitle, useDrawerScroll } from "@/component
 import { openWindow, reopenIssues, useActions } from "@/lib/actions"
 import { type Issue, keyOf, short, type State, type Target } from "@/lib/issues"
 import { setSettings, THEMES, useSettings } from "@/lib/settings"
-import { KINDS, LAYOUT_ICONS, LAYOUTS, LISTS, SORTS, usePhone, useWide, type View } from "@/lib/view"
+import { KINDS, LAYOUT_ICONS, LAYOUTS, LISTS, type RepoSort, SORTS, usePhone, useWide, type View } from "@/lib/view"
 import { cn } from "@/lib/utils"
-import { Opener } from "@/tip"
+import { Belongs, Owner } from "@/tip"
 
 type Props = {
   open: boolean
   onOpenChange: (open: boolean) => void
   data: State | null
   view: View
+  sort: RepoSort
+  onSort: (sort: RepoSort) => void
   panels: string[]
   set: (change: Partial<View>) => void
   onIssue: (t: Target) => void
@@ -53,7 +55,7 @@ export function CommandMenu({ open, onOpenChange, ...rest }: Props) {
   )
 }
 
-function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels, onResetFilters, onBoards, onClearFresh, other, onOther, about, onNew, close }: Omit<Props, "open" | "onOpenChange"> & { close: () => void }) {
+function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel, onResetPanels, onResetFilters, onBoards, onClearFresh, other, onOther, about, onNew, close }: Omit<Props, "open" | "onOpenChange"> & { close: () => void }) {
   const wide = useWide()
   const settings = useSettings()
   const scroll = useDrawerScroll()
@@ -89,14 +91,14 @@ function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels
     { id: "today", text: view.today ? "Show changes from every day" : "Only changed today", icon: <ListFilterIcon />, run: () => set({ today: !view.today }) },
     { id: "boards", text: "Switch account", icon: <UsersIcon />, run: onBoards },
     { id: "fresh", text: "Clear highlights", icon: <PaintBucketIcon />, run: onClearFresh },
-    { id: "filters", text: "Reset filters", icon: <FilterXIcon />, run: onResetFilters },
+    { id: "filters", text: "Reset all filters", icon: <FilterXIcon />, run: onResetFilters },
     ...(wide
       ? [
           ...Object.entries(LISTS).map(([id, text]) => ({ id: `panel ${id}`, text: `${panels.includes(id) ? "Close" : "Add"} panel: ${text}`, icon: <Columns3Icon />, run: () => onPanel(id) })),
           { id: "panels", text: "Reset panels", icon: <RotateCcwIcon />, run: onResetPanels },
         ]
       : []),
-    ...(Object.keys(SORTS) as View["sort"][]).map((id) => ({ id: `sort ${id}`, text: `Sort repos: ${SORTS[id]}`, icon: <ArrowDownWideNarrowIcon />, on: view.sort === id, run: () => set({ sort: id }) })),
+    ...(Object.keys(SORTS) as RepoSort[]).map((id) => ({ id: `sort ${id}`, text: `Sort repos: ${SORTS[id]}`, icon: <ArrowDownWideNarrowIcon />, on: sort === id, run: () => onSort(id) })),
     ...(Object.keys(KINDS) as View["kind"][]).map((id) => ({ id: `kind ${id}`, text: KINDS[id], icon: <FilterIcon />, on: view.kind === id, run: () => set({ kind: id }) })),
     ...(Object.keys(THEMES) as (keyof typeof THEMES)[]).map((id) => ({ id: `theme ${id}`, text: `Theme: ${THEMES[id]}`, icon: <SunMoonIcon />, on: settings.theme === id, run: () => setSettings({ theme: id }) })),
   ]
@@ -152,7 +154,7 @@ function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels
           <CommandGroup heading={words.length ? "Issues" : "Latest updates"}>
             {issues.slice(0, 12).map((i) => (
               <CommandItem key={keyOf(i)} value={keyOf(i)} onSelect={run(() => onIssue(i))} className="max-md:min-h-11">
-                <Opener issue={i} size={20} />
+                <Belongs issue={i} size={20} />
                 <span className="min-w-0 flex-1 truncate">{i.title}</span>
                 <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                   {short(i.repo)} #{i.number}
@@ -172,7 +174,7 @@ function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels
           <CommandGroup heading="Repos">
             {repos.map((r) => (
               <CommandItem key={r.name} value={r.name} onSelect={run(() => onRepo(r.name))} className="max-md:min-h-11">
-                <BookMarkedIcon />
+                <Owner repo={r.name} size={20} />
                 <span className="min-w-0 flex-1 truncate">{r.name}</span>
                 <span className="text-xs text-muted-foreground tabular-nums">{r.open} open</span>
               </CommandItem>

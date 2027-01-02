@@ -42,10 +42,14 @@ export function Periods({ choices, set, small }: Props & { small?: boolean }) {
 
 const kindOf = (label: string) => label.slice(0, Math.max(0, label.indexOf(":")))
 // `type:` stands for issues without a type.
-const textOf = (label: string) => label.slice(label.indexOf(":") + 1) || `No ${kindOf(label)}`
+export const labelText = (label: string) => label.slice(label.indexOf(":") + 1) || `No ${kindOf(label)}`
 
+type LabelPickerProps = { labels: string[]; picked: string[]; onChange: (labels: string[]) => void; className?: string }
+export function LabelPicker({ labels, picked, ...rest }: LabelPickerProps) {
+  return <Picker what="label" names={[...new Set([...labels, ...picked])]} picked={picked} textOf={labelText} noteOf={kindOf} {...rest} />
+}
 export function Labels({ choices, set, labels, className }: Props & { labels: string[]; className?: string }) {
-  return <Picker what="label" names={[...new Set([...labels, ...choices.labels])]} picked={choices.labels} onChange={(labels) => set({ labels })} textOf={textOf} noteOf={kindOf} className={className} />
+  return <LabelPicker labels={labels} picked={choices.labels} onChange={(labels) => set({ labels })} className={className} />
 }
 
 export function LabelsButton(props: Props & { labels: string[] }) {
@@ -55,7 +59,7 @@ export function LabelsButton(props: Props & { labels: string[] }) {
       <PopoverTrigger asChild>
         <Button variant="ghost" className="max-w-52 min-w-0 font-normal" aria-label="Filter by label">
           <TagIcon />
-          <span className="truncate">{labels.length === 0 ? "All labels" : labels.length === 1 ? textOf(labels[0]) : `${labels.length} labels`}</span>
+          <span className="truncate">{labels.length === 0 ? "All labels" : labels.length === 1 ? labelText(labels[0]) : `${labels.length} labels`}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 p-1 pt-2">

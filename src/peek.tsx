@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react"
 import { HoverCard, HoverCardContent } from "@/components/ui/hover-card"
 import { Html, Tags, useDetail } from "@/issue-panel"
 import { ago, type Issue, type Target } from "@/lib/issues"
-import { Avatar } from "@/tip"
 
 type Props = { find: (key: string) => Issue | undefined; repos: Set<string>; onOpen: (t: Target) => void }
 
@@ -85,7 +84,6 @@ function Full({ issue, row, repos, onOpen }: { issue: Issue; row: boolean; repos
       )}
       {by && (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Avatar login={by.by} path={by.avatar} />
           <span className="min-w-0 flex-1 truncate font-medium text-foreground">{by.by}</span>
           {ago(by.at)} ago
         </p>

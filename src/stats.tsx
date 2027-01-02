@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { ago, type Issue, isPlainClick, pathOf, sameIssue, short, type Target } from "@/lib/issues"
-import { BY, type Choices, CHOICES, dayOf, type GroupSort, hourOf, length, PERIODS, type Row, type RowSort, type Sort, sorted, type Stats, statsOf, STUCK, weekday } from "@/lib/stats"
+import { BY, type Choices, CHOICES, dayOf, type GroupSort, hourOf, isoOf, issueOf, length, PERIODS, type Row, type RowSort, type Sort, sorted, type Stats, statsOf, STUCK, weekday } from "@/lib/stats"
 import { cn } from "@/lib/utils"
 import { useWide } from "@/lib/view"
 import { Periods } from "@/stats-filters"
@@ -16,19 +16,6 @@ const MORE = 10
 const count = (n: number) => n.toLocaleString()
 const percent = (n: number) => `${Math.round(n * 100)}%`
 const compact = new Intl.NumberFormat("en", { notation: "compact" }).format
-const isoOf = (minutes: number) => new Date(minutes * 60_000).toISOString()
-
-const issueOf = (r: Row): Issue => ({
-  repo: r.repo,
-  number: r.number,
-  title: r.title,
-  url: `https://github.com/${r.repo}/issues/${r.number}`,
-  state: "OPEN",
-  what: "updated",
-  updatedAt: isoOf(r.updated),
-  closedAt: null,
-  comments: r.comments,
-})
 
 // Only for the shape of the page while the real numbers are on their way.
 function sampleOf(now: number) {
@@ -440,7 +427,7 @@ function Issues({ s, choices, set, q, target, onIssue, minute }: IssuesProps) {
                 onClick={(e) => {
                   if (!isPlainClick(e)) return
                   e.preventDefault()
-                  onIssue(issueOf(r), list.slice(0, 200).map(issueOf))
+                  onIssue(issueOf(r), list.slice(0, 200).map((r) => issueOf(r)))
                 }}
               >
                 <td className="rounded-l-md px-2 py-1.5">

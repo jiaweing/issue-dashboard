@@ -259,6 +259,7 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
         url: i.html_url,
         state: i.state === "open" ? "OPEN" : "CLOSED",
         what: i.state === "closed" && near(i.closed_at, i.updated_at) ? "closed" : near(i.created_at, i.updated_at) ? "opened" : "updated",
+        createdAt: i.created_at,
         updatedAt: i.updated_at,
         closedAt: i.closed_at,
         ...who(i.user),

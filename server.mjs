@@ -249,7 +249,7 @@ function toItem(repo, n) {
     : near(n.createdAt, n.updatedAt) ? 'opened'
     : 'updated';
   const { by = '', avatar = '', labels = [], people = [], comments = 0, comment = null } = extras.get(n.id) ?? {};
-  return { repo, number: n.number, title: n.title, url: n.url, state: n.state, what, updatedAt: n.updatedAt, closedAt: n.closedAt, by, avatar, labels, people, comments, comment };
+  return { repo, number: n.number, title: n.title, url: n.url, state: n.state, what, createdAt: n.createdAt, updatedAt: n.updatedAt, closedAt: n.closedAt, by, avatar, labels, people, comments, comment };
 }
 
 const tags = (labels) => (labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color }));

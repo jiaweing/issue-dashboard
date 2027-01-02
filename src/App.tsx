@@ -20,12 +20,13 @@ import { useInstall } from "@/lib/install"
 import { type Issue, keyOf, pathOf, sameIssue, short, type State, type Target } from "@/lib/issues"
 import { isCovered, isOutside, startMarquee } from "@/lib/marquee"
 import { usePager } from "@/lib/pager"
-import { freshKey, useHistory, useIssues } from "@/lib/source"
-import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices } from "@/lib/stats"
+import { freshKey, HISTORY_MS, useHistory, useIssues } from "@/lib/source"
+import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices, withRest } from "@/lib/stats"
 import { usePull } from "@/lib/touch"
 import { cn } from "@/lib/utils"
-import { BOARD, type Board, DEFAULTS, issuesOf, KINDS, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadView, MOD, repoOf, SORTS, titleOf, useMedia, usePhone, useWide, type View } from "@/lib/view"
-import { Panels } from "@/panels"
+import { BOARD, type Board, DEFAULTS, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, looksBack, MOD, type PanelView, PLAIN, repoOf, savePanelViews, titleOf, useMedia, usePhone, useWide, type View } from "@/lib/view"
+import { PanelFilter, UNFILTERED } from "@/panel-filter"
+import { Panels, toTop } from "@/panels"
 import { BoardForm, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
 import { Peek } from "@/peek"
 import { Pictures } from "@/pictures"
@@ -102,13 +103,13 @@ export default function App() {
   const [{ board, page: wanted, target, from }, setRoute] = useState(firstRoute)
   const { state: read, isMine, fresh, clearFresh, status, error, phone, h, hasFeed, refresh } = useIssues(board)
   const { repos: writable, edits, note } = useActions()
-  const state = useMemo(() => read && withEdits(read, edits), [read, edits])
   const hasStats = !board && hasFeed
   const pages = hasStats ? ALL : WITHOUT_STATS
   const page = pages.includes(wanted) ? wanted : "repos"
   const onStats = page === "stats"
   const [view, setView] = useState(loadView)
   const [layout, setLayout] = useState<Board>(loadBoard)
+  const [saved, setSaved] = useState(loadPanelViews)
   const [shown, setShown] = useState(SHOWN)
   const [picked, setPicked] = useState<string[]>([])
   const [commands, setCommands] = useState(false)
@@ -121,11 +122,21 @@ export default function App() {
   const wide = useWide()
   const roomy = useMedia("(min-width: 1280px)")
   const install = useInstall()
+
+  const pager = usePager(pages, page, go, isPhone)
+  const statsOn = onStats || pager.panes.some((p) => p.page === "stats")
+  // A panel that is sorted or filtered by itself also looks at the issues that were quiet for long.
+  const deep = !onStats && (wide ? layout.panels : pager.panes.map((p) => p.page)).some((p) => p !== "repos" && p !== "closed" && !!saved[p] && looksBack(saved[p]))
+  const past = useHistory(h, hasStats && (statsOn || deep), statsOn ? HISTORY_MS.stats : HISTORY_MS.lists)
+  const rest = deep && hasStats ? past.rows : null
+  const state = useMemo(() => read && withEdits(withRest(read, rest), edits), [read, rest, edits])
+
   const set = (change: Partial<View>) => setView((v) => ({ ...v, ...change }))
   const choose = (change: Partial<Choices>) => setChoices((c) => ({ ...c, ...change }))
 
   useEffect(() => localStorage.setItem("issues-view", JSON.stringify(view)), [view])
   useEffect(() => localStorage.setItem("issues-panels", JSON.stringify(layout)), [layout])
+  useEffect(() => savePanelViews(saved), [saved])
   useEffect(() => localStorage.setItem("issues-stats", JSON.stringify(choices)), [choices])
   // The charts are the largest part of the site. They load once the rest stands.
   useEffect(() => {
@@ -180,7 +191,13 @@ export default function App() {
   const known = useMemo(() => new Set(names), [names])
   // A saved repo that is not on this board must not hide everything.
   const repos = useMemo(() => view.repos.filter((n) => known.has(n)), [view.repos, known])
-  const lists = useMemo(() => state && listsOf(state, { ...view, repos }), [state, view, repos])
+  const views = useMemo(() => knownViews(saved, known), [saved, known])
+  const lists = useMemo(() => state && listsOf(state, { ...view, repos }, views), [state, view, repos, views])
+  function setPanel(panel: string, change: Partial<PanelView>) {
+    toTop(panel)
+    setShown(SHOWN)
+    setSaved((all) => ({ ...all, [panel]: { ...PLAIN, ...all[panel], ...change } }))
+  }
   const panels = state ? layout.panels.filter((p) => !repoOf(p) || known.has(repoOf(p)!)) : layout.panels
   const shownPanels = panels.length ? panels : BOARD.panels
 
@@ -190,9 +207,9 @@ export default function App() {
     document.title = target ? `${short(target.repo)} #${target.number}` : state ? `${total} open issues` : "Issues"
   }, [state, total, target])
 
-  const around = !target ? [] : from === "stats" ? listed : lists ? issuesOf(from, lists) : []
+  const around = !target ? [] : from === "stats" ? listed : lists && from !== "repos" ? lists.issues(from) : []
   const at = around.findIndex((i) => sameIssue(i, target))
-  const everyIssue = useMemo(() => new Map([...(state?.closed ?? []), ...(state?.updates ?? [])].map((i) => [keyOf(i), i])), [state])
+  const everyIssue = useMemo(() => new Map([...(state?.closed ?? []), ...(state?.rest ?? []), ...(state?.updates ?? [])].map((i) => [keyOf(i), i])), [state])
   const pickedIssues = picked.map((k) => everyIssue.get(k)).filter((i) => !!i)
   const canChange = pickedIssues.length > 0 && pickedIssues.every((i) => writable.has(i.repo))
   const shownIssue = target ? (everyIssue.get(keyOf(target)) ?? around[at]) : undefined
@@ -256,7 +273,7 @@ export default function App() {
   }
   const pin = (repos: string[]) => setPanels([...new Set([...layout.panels, ...repos.map((n) => `repo:${n}`)])])
 
-  const listFilters = [repos.length > 0, view.kind !== DEFAULTS.kind, view.sort !== DEFAULTS.sort, !view.hasOpen, view.today].filter(Boolean).length
+  const listFilters = [repos.length > 0, view.kind !== DEFAULTS.kind, !view.hasOpen, view.today].filter(Boolean).length
   const filters = onStats ? [repos.length > 0, ...FILTERS.map((f) => String(choices[f]) !== String(CHOICES[f]))].filter(Boolean).length : listFilters
   const resetFilters = () => {
     if (!onStats) return set({ ...DEFAULTS, layout: view.layout, comments: view.comments })
@@ -299,8 +316,6 @@ export default function App() {
     return () => removeEventListener("keydown", onKey)
   }, [])
 
-  const pager = usePager(pages, page, go, isPhone)
-  const past = useHistory(h, hasStats && (onStats || pager.panes.some((p) => p.page === "stats")))
   const labels = useMemo(() => labelsIn(past.rows ?? [], repos).map(([label]) => label), [past.rows, repos])
   const { pull, busy } = usePull(refresh, isPhone)
 
@@ -325,8 +340,11 @@ export default function App() {
       ) : (
         <Nothing />
       )
-    const issues = issuesOf(panel, found)
+    const issues = found.issues(panel)
     const closed = panel === "closed"
+    // The time in a row is the one it is sorted by.
+    const byAge = views[panel]?.sort === "newest" || views[panel]?.sort === "oldest"
+    const timeOf = (i: Issue) => (byAge ? (i.createdAt ?? i.updatedAt) : closed ? i.closedAt : i.updatedAt)
     if (!issues.length) return <Nothing />
     return (
       <>
@@ -357,8 +375,8 @@ export default function App() {
             <IssueItem
               key={`${i.url} ${closed ? i.closedAt : i.updatedAt}`}
               issue={i}
-              time={closed ? i.closedAt : i.updatedAt}
-              note={closed ? undefined : i.what}
+              time={timeOf(i)}
+              note={byAge ? "opened" : closed ? undefined : i.what}
               fresh={fresh.get(freshKey(i, closed))}
               layout={view.layout}
               comments={view.comments}
@@ -412,7 +430,9 @@ export default function App() {
       <XIcon />
     </Button>
   )
-  const foundIn = (data: State) => (data === state && lists ? lists : listsOf(data, DEFAULTS))
+  const foundIn = (data: State) => (data === state && lists ? lists : listsOf(data, DEFAULTS, {}))
+  const countOf = (panel: string, found: Lists) => (panel === "repos" ? found.repos : found.issues(panel)).length
+  const tools = (panel: string, found: Lists) => <PanelFilter panel={panel} view={views[panel] ?? PLAIN} lists={found} names={names} onChange={(change) => setPanel(panel, change)} />
   // The form takes the place of the lists until there is something to show.
   const start = !state && (!hasFeed ? !board : !!error && !!board)
 
@@ -545,10 +565,7 @@ export default function App() {
                   {onStats ? (
                     <StatsOptions choices={choices} set={choose} />
                   ) : (
-                    <>
-                      {switches}
-                      <Pick title="Sort repos" options={SORTS} value={view.sort} onPick={(sort) => set({ sort })} />
-                    </>
+                    switches
                   )}
                 </Pop>
                 {searched}
@@ -643,7 +660,6 @@ export default function App() {
                         <Layouts value={view.layout} onPick={(layout) => set({ layout })} className="h-11 w-full [&>*]:flex-1" />
                         {switches}
                         <Pick title="Updates" options={KINDS} value={view.kind} onPick={(kind) => set({ kind })} />
-                        <Pick title="Sort repos" options={SORTS} value={view.sort} onPick={(sort) => set({ sort })} />
                       </>
                     )}
                     <div>
@@ -675,7 +691,7 @@ export default function App() {
                     {(data) => {
                       const found = foundIn(data)
                       return (
-                        <Panels board={layout} panels={shownPanels} onBoard={setLayout} countOf={(panel) => (panel === "repos" ? found.repos.length : issuesOf(panel, found).length)} onPress={press}>
+                        <Panels board={layout} panels={shownPanels} onBoard={setLayout} countOf={(panel) => countOf(panel, found)} tools={(panel) => tools(panel, found)} onPress={press}>
                           {(panel) => list(panel, found)}
                         </Panels>
                       )
@@ -689,7 +705,21 @@ export default function App() {
                           stats
                         ) : (
                           <Skeleton data={state} sample={sample} label="Loading issues">
-                            {(data) => list(pane.page, foundIn(data))}
+                            {(data) => {
+                              const found = foundIn(data)
+                              const n = countOf(pane.page, found)
+                              return (
+                                <>
+                                  <div className="flex h-11 items-center gap-2 pl-3 text-xs text-muted-foreground md:pr-1">
+                                    <span className="shrink-0 tabular-nums">
+                                      {n} {pane.page === "repos" ? (n === 1 ? "repo" : "repos") : n === 1 ? "issue" : "issues"}
+                                    </span>
+                                    {tools(pane.page, found)}
+                                  </div>
+                                  {list(pane.page, found)}
+                                </>
+                              )
+                            }}
                           </Skeleton>
                         )}
                       </div>
@@ -746,6 +776,8 @@ export default function App() {
           onOpenChange={setCommands}
           data={state}
           view={{ ...view, repos }}
+          sort={(views.repos ?? PLAIN).repoSort}
+          onSort={(repoSort) => setPanel("repos", { repoSort })}
           panels={layout.panels}
           set={set}
           onIssue={(to) => openIssue(to)}
@@ -755,7 +787,10 @@ export default function App() {
           }}
           onPanel={togglePanel}
           onResetPanels={() => setLayout(BOARD)}
-          onResetFilters={resetFilters}
+          onResetFilters={() => {
+            resetFilters()
+            if (!onStats) setSaved((all) => Object.fromEntries(Object.entries(all).map(([panel, v]) => [panel, { ...v, ...UNFILTERED }])))
+          }}
           onBoards={() => setSettings({ open: true, accounts: true })}
           other={hasStats ? (onStats ? "Lists" : "Stats") : null}
           onOther={() => pager.to(onStats ? "repos" : "stats")}

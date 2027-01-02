@@ -4,10 +4,13 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { cn } from "@/lib/utils"
-import { type Board, sharesOf, titleOf } from "@/lib/view"
+import { type Board, repoOf, sharesOf, titleOf } from "@/lib/view"
+import { Owner } from "@/tip"
 
 // Where each panel was scrolled to, so moving a panel does not lose the place.
 const places = new Map<string, number>()
+// Another order starts at its top.
+export const toTop = (panel: string) => places.delete(panel)
 
 type Props = {
   board: Board
@@ -15,13 +18,15 @@ type Props = {
   panels: string[]
   onBoard: (board: Board) => void
   countOf: (panel: string) => number
+  // Sorting and filters, in the head of the panel.
+  tools: (panel: string) => ReactNode
   // Pressing the mouse in a list, on a row or beside it.
   onPress: (e: PointerEvent<HTMLElement>, panel: string) => void
   children: (panel: string) => ReactNode
 }
 
 // The lists side by side on a wide screen. Drag an edge to resize, drag a title to move.
-export function Panels({ board, panels, onBoard, countOf, onPress, children }: Props) {
+export function Panels({ board, panels, onBoard, countOf, tools, onPress, children }: Props) {
   const [drag, setDrag] = useState<string | null>(null)
   const [over, setOver] = useState<{ panel: string; after: boolean } | null>(null)
 
@@ -77,11 +82,13 @@ export function Panels({ board, panels, onBoard, countOf, onPress, children }: P
                     setOver(null)
                   }}
                 >
-                  <h2 className="min-w-0 truncate text-sm font-medium">{titleOf(panel)}</h2>
+                  {repoOf(panel) && <Owner repo={repoOf(panel)!} size={18} />}
+                  <h2 className="min-w-12 truncate text-sm font-medium">{titleOf(panel)}</h2>
                   <span className="text-xs text-muted-foreground tabular-nums">{countOf(panel)}</span>
+                  {tools(panel)}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="ml-auto size-8 text-muted-foreground" aria-label={`Options of ${titleOf(panel)}`}>
+                      <Button variant="ghost" size="icon" className="-ml-2 size-8 text-muted-foreground" aria-label={`Options of ${titleOf(panel)}`}>
                         <EllipsisIcon />
                       </Button>
                     </DropdownMenuTrigger>

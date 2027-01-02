@@ -7,6 +7,8 @@ export type Issue = {
   url: string
   state: "OPEN" | "CLOSED"
   what: "opened" | "closed" | "updated"
+  // Not there in lists that a browser kept from before.
+  createdAt?: string
   updatedAt: string
   closedAt: string | null
   by?: string
@@ -17,8 +19,8 @@ export type Issue = {
   comments?: number
   comment?: { by: string; avatar?: string; at: string; text: string } | null
 }
-// `total` is there when the lists do not hold every repo and issue.
-export type State = { repos: Repo[]; updates: Issue[]; closed: Issue[]; total?: { open: number; opened: number; closed: number }; note?: string }
+// `total` is there when the lists do not hold every repo and issue. `rest` are open issues without recent activity, once they are read.
+export type State = { repos: Repo[]; updates: Issue[]; closed: Issue[]; rest?: Issue[]; total?: { open: number; opened: number; closed: number }; note?: string }
 // `h` is the version of the stats, see useHistory.
 export type Answer = { at: string | null; error: string | null; v: string; h?: string; phone?: string; state?: State }
 
@@ -46,6 +48,7 @@ export function ago(iso: string | null) {
   if (s < 3600) return `${Math.floor(s / 60)}m`
   return s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`
 }
+export const ownerOf = (repo: string) => repo.split("/")[0]
 export const short = (name: string) => name.split("/")[1] ?? name
 
 export const keyOf = (i: Target) => `${i.repo}#${i.number}`

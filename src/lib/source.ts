@@ -210,12 +210,13 @@ export function useIssues(board: string) {
   return { state: last?.state ?? null, isMine, fresh, clearFresh, status, error: answer?.error ?? null, phone: answer?.phone, h: answer ? (answer.h ?? "") : undefined, hasFeed, refresh }
 }
 
-const HISTORY_MS = 60_000
+// The stats follow every minute. For the lists it only brings what has been quiet for long.
+export const HISTORY_MS = { stats: 60_000, lists: 10 * 60_000 }
 let past: { h: string; rows: Row[] } | null = null
 let readAt = 0
 
-// Every issue of the feed, for the stats. Half a megabyte, so it is read only while they are on screen, at most once a minute.
-export function useHistory(h: string | undefined, on: boolean) {
+// Every issue of the feed. Half a megabyte, so it is read only while something on screen needs it, and not more often than `every`.
+export function useHistory(h: string | undefined, on: boolean, every: number) {
   const [rows, setRows] = useState(past?.rows ?? null)
   const [tries, setTries] = useState(0)
   useEffect(() => {
@@ -233,10 +234,10 @@ export function useHistory(h: string | undefined, on: boolean) {
           setTries((n) => n + 1)
         }
       },
-      Math.max(0, readAt + HISTORY_MS - Date.now()),
+      Math.max(0, readAt + every - Date.now()),
     )
     return () => clearTimeout(timer)
-  }, [h, on, tries])
+  }, [h, on, every, tries])
   return { rows, failed: tries > 0 }
 }
 

@@ -1,3 +1,5 @@
+import { type Issue, keyOf, type State, type Tag } from "@/lib/issues"
+
 // All numbers of the stats page. Times are minutes since 1970, as in the text from the server.
 export const PERIODS = { "1": "Today", "7": "7 days", "14": "2 weeks", "28": "4 weeks", "91": "13 weeks", "364": "52 weeks" }
 export const STUCK = { "3": "3 days", "7": "7 days", "14": "2 weeks", "30": "30 days", "60": "60 days" }
@@ -53,8 +55,41 @@ export const rowsOf = (past: Past): Row[] =>
     ...closed.map(([number, created, labels, end, dropped]): Row => ({ repo, number, created, closed: end, dropped: !!dropped, updated: end, comments: 0, title: "", labels: labels.map((l) => past.labels[l]) })),
   ])
 
+export const isoOf = (minutes: number) => new Date(minutes * 60_000).toISOString()
+export const issueOf = (r: Row, tagOf = (name: string): Tag => ({ name, color: "888888" })): Issue => ({
+  repo: r.repo,
+  number: r.number,
+  title: r.title,
+  url: `https://github.com/${r.repo}/issues/${r.number}`,
+  state: "OPEN",
+  what: r.updated === r.created ? "opened" : "updated",
+  createdAt: isoOf(r.created),
+  updatedAt: isoOf(r.updated),
+  closedAt: null,
+  labels: r.labels.map(tagOf),
+  comments: r.comments,
+})
+
+// The lists hold the newest issues of each repo. The stats know the other open ones, for a panel that looks further back.
+export function withRest(state: State, rows: Row[] | null): State {
+  if (!rows) return state
+  const listed = [...state.updates, ...state.closed]
+  const has = new Set(listed.map(keyOf))
+  const repos = new Set(state.repos.map((r) => r.name))
+  const tags = new Map(listed.flatMap((i) => i.labels ?? []).map((l) => [l.name, l]))
+  const tagOf = (name: string) => tags.get(name) ?? { name, color: "888888" }
+  return { ...state, rest: rows.filter((r) => r.closed === null && repos.has(r.repo) && !has.has(keyOf(r))).map((r) => issueOf(r, tagOf)) }
+}
+
 const DAY = 1440
 const kindOf = (label: string) => (label.includes(":") ? label.slice(0, label.indexOf(":")) : "")
+
+// Labels of one kind widen the choice (bug or feature), other kinds narrow it (and high). `type:` means no type at all.
+export function labelTest(picked: string[]) {
+  const wanted = new Map<string, string[]>()
+  for (const label of picked) wanted.set(kindOf(label), [...(wanted.get(kindOf(label)) ?? []), label])
+  return (own: string[], except?: string) => [...wanted].every(([kind, labels]) => kind === except || labels.some((l) => (kind && l === `${kind}:` ? !own.some((x) => kindOf(x) === kind) : own.includes(l))))
+}
 const asDate = (t: number) => new Date(t * 60_000)
 const midnight = (t: number, days = 0) => {
   const d = asDate(t)
@@ -113,13 +148,9 @@ export function statsOf(rows: Row[], repos: string[], c: Choices, now: number) {
   const limit = Number(c.stuck) * DAY
   const isStuck = (r: Row) => now - (c.stuckBy === "age" ? r.created : r.updated) >= limit
 
-  // Labels of one kind widen the choice (bug or feature), other kinds narrow it (and high). `type:` means no type at all.
-  const wanted = new Map<string, string[]>()
-  for (const label of c.labels) wanted.set(kindOf(label), [...(wanted.get(kindOf(label)) ?? []), label])
+  const hasLabels = labelTest(c.labels)
   const inRepos = new Set(repos)
-  const match = (r: Row, except?: string) =>
-    (except === "repo" || !repos.length || inRepos.has(r.repo)) &&
-    [...wanted].every(([kind, labels]) => kind === except || labels.some((l) => (kind && l === `${kind}:` ? !r.labels.some((x) => kindOf(x) === kind) : r.labels.includes(l))))
+  const match = (r: Row, except?: string) => (except === "repo" || !repos.length || inRepos.has(r.repo)) && hasLabels(r.labels, except)
 
   const counts = (r: Row) => r.closed !== null && (c.closes === "all" || !r.dropped)
   const within = (t: number | null, from: number, to: number) => t !== null && t >= from && t <= to
@@ -205,7 +236,7 @@ export function statsOf(rows: Row[], repos: string[], c: Choices, now: number) {
 export type Stats = ReturnType<typeof statsOf>
 
 // Labels of the picked repos, the kinds first, the most used ones on top.
-export function labelsIn(rows: Row[], repos: string[]) {
+export function labelsIn(rows: { repo: string; labels: string[] }[], repos: string[]) {
   const many = new Map<string, number>()
   for (const r of rows) if (!repos.length || repos.includes(r.repo)) for (const l of r.labels) many.set(l, (many.get(l) ?? 0) + 1)
   const order = ["type", "priority", "area", "status", "effort"]

@@ -90,6 +90,17 @@ export function Pick<T extends string>({ title, options, value, onPick }: PickPr
   )
 }
 
+// A row that leads to a page of its own inside the same popover or drawer.
+export function More({ text, onClick, children }: { text: string; onClick: () => void; children?: ReactNode }) {
+  return (
+    <Button variant="ghost" className="-mx-2 h-11 w-[calc(100%+1rem)] justify-start px-2 font-normal has-[>svg]:px-2 md:h-9" onClick={onClick}>
+      {text}
+      <span className="ml-auto flex min-w-0 items-center gap-2 text-muted-foreground">{children}</span>
+      <ChevronRightIcon className="text-muted-foreground" />
+    </Button>
+  )
+}
+
 const icon = "max-md:size-11"
 
 type SettingsProps = {
@@ -132,14 +143,10 @@ export function SettingsMenu({ install, board, hasFeed, at, onAt, onBoard }: Set
         </>
       ) : (
         <>
-          <Button variant="ghost" className="-mx-2 h-11 w-[calc(100%+1rem)] justify-start px-2 font-normal has-[>svg]:px-2 md:h-9" onClick={() => onAt({ open: true, accounts: true })}>
-            Accounts
-            <span className="ml-auto flex min-w-0 items-center gap-2 text-muted-foreground">
-              {board ? <Faces board={board} /> : <UsersIcon />}
-              {board && <span className="truncate">{board.split("+").join(", ")}</span>}
-            </span>
-            <ChevronRightIcon className="text-muted-foreground" />
-          </Button>
+          <More text="Accounts" onClick={() => onAt({ open: true, accounts: true })}>
+            {board ? <Faces board={board} /> : <UsersIcon />}
+            {board && <span className="truncate">{board.split("+").join(", ")}</span>}
+          </More>
           <Pick title="Theme" options={THEMES} value={settings.theme} onPick={(theme) => setSettings({ theme })} />
           <div className="flex items-center justify-between gap-3 text-sm max-md:flex-col max-md:items-stretch max-md:gap-1">
             <span className="max-md:text-xs max-md:font-medium max-md:text-muted-foreground">New update color</span>

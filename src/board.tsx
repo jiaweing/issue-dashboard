@@ -7,13 +7,13 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { Tags } from "@/issue-panel"
 import { closeIssues, openWindow, type Reason, reopenIssues, useActions } from "@/lib/actions"
-import { ago, type Issue, isPlainClick, keyOf, pathOf, type Repo, short } from "@/lib/issues"
+import { ago, type Issue, isPlainClick, keyOf, ownerOf, pathOf, type Repo, short } from "@/lib/issues"
 import { useSettings } from "@/lib/settings"
 import { startMarquee } from "@/lib/marquee"
 import { useHold } from "@/lib/touch"
 import { cn } from "@/lib/utils"
 import { MOD, usePhone, type View } from "@/lib/view"
-import { Avatar, Opener } from "@/tip"
+import { Belongs, Owner } from "@/tip"
 
 const focus = "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 
@@ -47,12 +47,13 @@ export const RepoRow = memo(function RepoRow({ repo, fresh, on }: { repo: Repo; 
       )}
     >
       {fresh && <Fresh key={fresh} at={fresh} />}
+      <Owner repo={repo.name} size={24} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
           <span className={cn("truncate", on && "font-medium")}>{short(repo.name)}</span>
           {repo.isPrivate && <LockIcon aria-label="Private" className="size-3 shrink-0 text-muted-foreground" />}
         </span>
-        <span className="block truncate text-xs text-muted-foreground">{repo.name.split("/")[0]}</span>
+        <span className="block truncate text-xs text-muted-foreground">{ownerOf(repo.name)}</span>
       </span>
       <span
         className="flex shrink-0 items-center gap-3"
@@ -95,7 +96,7 @@ export const IssueItem = memo(function IssueItem({ issue, time, note, fresh, lay
       <CheckIcon aria-label="Selected" className="size-3.5" />
     </span>
   ) : (
-    <Opener issue={issue} size={size} />
+    <Belongs issue={issue} size={size} />
   )
   const where = `${oneRepo ? "" : `${short(issue.repo)} `}#${issue.number}`
   const when = (
@@ -150,9 +151,8 @@ export const IssueItem = memo(function IssueItem({ issue, time, note, fresh, lay
               {count}
             </span>
             {comment && (
-              <span data-peek={key} className="mt-1 flex items-start gap-1.5 text-xs text-muted-foreground">
-                <Avatar login={comment.by} path={comment.avatar} size={16} />
-                <span className="line-clamp-2">{comment.text}</span>
+              <span data-peek={key} className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">{comment.by}</span> {comment.text}
               </span>
             )}
           </span>
@@ -172,7 +172,6 @@ export const IssueItem = memo(function IssueItem({ issue, time, note, fresh, lay
           {comment && (
             <span data-peek={key} className="space-y-1 text-xs text-muted-foreground">
               <span className="flex items-center gap-1.5">
-                <Avatar login={comment.by} path={comment.avatar} size={16} />
                 <span className="truncate font-medium text-foreground">{comment.by}</span>
                 <span className="shrink-0 tabular-nums">{ago(comment.at)}</span>
               </span>
@@ -519,12 +518,14 @@ type PickerProps = {
   textOf?: (name: string) => string
   noteOf?: (name: string) => string
   colorOf?: (name: string) => string | undefined
+  // Of the account that the name belongs to.
+  pictures?: boolean
   // Off where picking everything makes no sense.
   all?: boolean
   className?: string
 }
-// A filter for repos or labels, in the popover on wide screens and in the filter drawer on phones.
-export function Picker({ names, picked, onChange, what = "repo", textOf = short, noteOf = (n) => n.split("/")[0], colorOf, all: hasAll = true, className }: PickerProps) {
+// A filter for repos, labels or people, in the popover on wide screens and in the filter drawer on phones.
+export function Picker({ names, picked, onChange, what = "repo", textOf = short, noteOf = ownerOf, colorOf, pictures = what === "repo", all: hasAll = true, className }: PickerProps) {
   const [q, setQ] = useState("")
   const shift = useRef(false)
   const anchor = useRef("")
@@ -574,6 +575,7 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
                 }}
               >
                 <Checkbox tabIndex={-1} aria-hidden checked={picked.includes(n)} className="pointer-events-none" />
+                {pictures && <Owner repo={n} size={20} />}
                 {colorOf && <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: `#${colorOf(n)}` }} />}
                 <span className="min-w-0 truncate">{textOf(n)}</span>
                 <span className="ml-auto max-w-24 shrink-0 truncate text-xs text-muted-foreground">{noteOf(n)}</span>

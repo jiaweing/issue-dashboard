@@ -319,7 +319,7 @@ export function withEdits(state: State, edits: Store["edits"]): State {
   const added = updates.filter((i) => i.state === "CLOSED" && edits.get(keyOf(i))?.state && !has.has(keyOf(i)))
   // Repo -> how many were closed and opened again.
   const moved = new Map<string, { closed: number; reopened: number }>()
-  for (const i of new Map([...state.closed, ...state.updates].map((i) => [keyOf(i), i])).values()) {
+  for (const i of new Map([...state.closed, ...(state.rest ?? []), ...state.updates].map((i) => [keyOf(i), i])).values()) {
     const to = edits.get(keyOf(i))?.state
     if (!to || to === i.state) continue
     const sum = moved.get(i.repo) ?? { closed: 0, reopened: 0 }
@@ -331,6 +331,7 @@ export function withEdits(state: State, edits: Store["edits"]): State {
   return {
     ...state,
     updates,
+    rest: state.rest?.map(change),
     closed: [...added, ...closed],
     repos: state.repos.map((r) => (moved.has(r.name) ? shift(r, [moved.get(r.name)!]) : r)),
     total: state.total && shift(state.total, [...moved.values()]),
@@ -344,7 +345,7 @@ const fits = (i: Issue, e: Edit) =>
 // Forgets the changes that the lists know by now. The first seconds do not count: an older list may still arrive.
 export function pruneEdits(state: State | null) {
   if (!store.edits.size) return
-  const listed = new Map([...(state?.closed ?? []), ...(state?.updates ?? [])].map((i) => [keyOf(i), i]))
+  const listed = new Map([...(state?.closed ?? []), ...(state?.rest ?? []), ...(state?.updates ?? [])].map((i) => [keyOf(i), i]))
   const left = [...store.edits].filter(([key, edit]) => {
     const age = Date.now() - edit.done
     if (!edit.done || age < 15_000) return true

@@ -1,8 +1,13 @@
 import { AlignJustifyIcon, LayoutGridIcon, ListIcon, Rows2Icon } from "lucide-react"
 import { useSyncExternalStore } from "react"
-import { type Issue, type Repo, type State, short } from "@/lib/issues"
+import { type Issue, keyOf, ownerOf, type Repo, type State, short } from "@/lib/issues"
+import { labelTest } from "@/lib/stats"
 
 export const SORTS = { open: "Most open", updatedAt: "Latest activity", opened: "Most opened today", closed: "Most closed today", name: "Name" }
+export type RepoSort = keyof typeof SORTS
+export const ISSUE_SORTS = { latest: "Latest activity", newest: "Newest", oldest: "Oldest", comments: "Most comments", repo: "Repo" }
+export type IssueSort = keyof typeof ISSUE_SORTS
+export const STATES = { all: "Open and closed", OPEN: "Open", CLOSED: "Closed" }
 export const KINDS = { all: "All updates", opened: "Only opened", OPEN: "Only still open", closed: "Only closed" }
 export const LAYOUTS = { list: "List", cards: "Cards", grid: "Grid", compact: "Compact" }
 export const LAYOUT_ICONS = { list: ListIcon, cards: Rows2Icon, grid: LayoutGridIcon, compact: AlignJustifyIcon }
@@ -10,7 +15,6 @@ export const DEFAULTS = {
   q: "",
   repos: [] as string[],
   kind: "all" as keyof typeof KINDS,
-  sort: "open" as keyof typeof SORTS,
   hasOpen: true,
   today: false,
   layout: "list" as keyof typeof LAYOUTS,
@@ -27,13 +31,12 @@ function read(key: string) {
 }
 
 export function loadView(): View {
-  const { repo, ...saved } = read("issues-view")
+  const { repo, sort: _, ...saved } = read("issues-view")
   const view: View = { ...DEFAULTS, ...saved }
   // Before more than one repo could be picked, the view held one name.
   if (repo && repo !== "all") view.repos = [repo]
   if (!Array.isArray(view.repos)) view.repos = []
   if (!(view.kind in KINDS)) view.kind = DEFAULTS.kind
-  if (!(view.sort in SORTS)) view.sort = DEFAULTS.sort
   if (!(view.layout in LAYOUTS)) view.layout = DEFAULTS.layout
   return view
 }
@@ -51,6 +54,56 @@ export function loadBoard(): Board {
   const panels = Array.isArray(saved.panels) ? saved.panels.filter((p: unknown) => typeof p === "string" && (p in LISTS || repoOf(p))) : []
   return panels.length ? { panels: [...new Set<string>(panels)], sizes: saved.sizes ?? {} } : BOARD
 }
+
+// What one panel shows and in which order, on top of the filters of the board. The list of repos uses `repoSort` and `accounts`, the others the rest.
+export const PLAIN = {
+  repoSort: "open" as RepoSort,
+  sort: "latest" as IssueSort,
+  state: "all" as keyof typeof STATES,
+  accounts: [] as string[],
+  repos: [] as string[],
+  labels: [] as string[],
+  people: [] as string[],
+}
+export type PanelView = typeof PLAIN
+export type PanelViews = Record<string, PanelView>
+
+const PANEL_VIEWS = "issues-panel-views"
+export function loadPanelViews(): PanelViews {
+  const saved = read(PANEL_VIEWS)
+  // There was one order of the repos for the whole board before.
+  const { sort } = read("issues-view")
+  if (!saved.repos && sort in SORTS) saved.repos = { repoSort: sort }
+  const names = (list: unknown) => (Array.isArray(list) ? list.filter((n) => typeof n === "string") : [])
+  return Object.fromEntries(
+    Object.entries<Partial<PanelView>>(saved).map(([panel, v]) => [
+      panel,
+      {
+        repoSort: v?.repoSort && v.repoSort in SORTS ? v.repoSort : PLAIN.repoSort,
+        sort: v?.sort && v.sort in ISSUE_SORTS ? v.sort : PLAIN.sort,
+        state: v?.state && v.state in STATES ? v.state : PLAIN.state,
+        accounts: names(v?.accounts),
+        repos: names(v?.repos),
+        labels: names(v?.labels),
+        people: names(v?.people),
+      },
+    ]),
+  )
+}
+export const savePanelViews = (views: PanelViews) => localStorage.setItem(PANEL_VIEWS, JSON.stringify(views))
+
+// A saved repo or account that is not on this board must not hide everything.
+export function knownViews(views: PanelViews, repos: Set<string>): PanelViews {
+  const owners = new Set([...repos].map(ownerOf))
+  return Object.fromEntries(Object.entries(views).map(([panel, v]) => [panel, { ...v, repos: v.repos.filter((n) => repos.has(n)), accounts: v.accounts.filter((n) => owners.has(n)) }]))
+}
+// How many filters are on. The order is not one.
+export const filtersOf = (v: PanelView) => [v.state !== "all", v.accounts.length, v.repos.length, v.labels.length, v.people.length].filter(Boolean).length
+// The newest issues of each repo answer "what is going on". Any other question is about all open issues.
+export const looksBack = (v: PanelView) => v.sort !== "latest" || filtersOf(v) > 0
+
+// Who has to do with an issue: who opened it, who it is assigned to and who commented last.
+export const peopleOf = (i: Issue) => [...new Set([i.by, ...(i.people ?? []), i.comment?.by].filter((n) => !!n))] as string[]
 
 // Shares that add up to 100. A new panel gets the average of the others.
 export function sharesOf({ panels, sizes }: Board) {
@@ -77,10 +130,23 @@ export const useWide = () => useMedia("(min-width: 1024px)")
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 export const MOD = mac ? "⌘" : "Ctrl"
 
-export type Lists = { repos: Repo[]; updates: Issue[]; closed: Issue[]; all: Issue[] }
+export type Lists = {
+  repos: Repo[]
+  issues: (panel: string) => Issue[]
+  // Before the filters of the panel itself, for what it can be filtered by.
+  all: (panel: string) => Issue[]
+}
 
-// What the filters leave. `all` is not limited to the picked repos, for panels that show one repo.
-export function listsOf(data: State, view: View): Lists {
+const newest = (i: Issue) => i.createdAt ?? i.updatedAt
+const orders: Record<Exclude<IssueSort, "latest">, (a: Issue, b: Issue) => number> = {
+  newest: (a, b) => newest(b).localeCompare(newest(a)),
+  oldest: (a, b) => newest(a).localeCompare(newest(b)),
+  comments: (a, b) => (b.comments ?? 0) - (a.comments ?? 0),
+  repo: (a, b) => short(a.repo).localeCompare(short(b.repo)) || a.repo.localeCompare(b.repo),
+}
+
+// What the filters of the board leave, and then those of each panel.
+export function listsOf(data: State, view: View, views: PanelViews): Lists {
   const q = view.q.trim().toLowerCase()
   const midnight = new Date().setHours(0, 0, 0, 0)
   const has = (...parts: string[]) => !q || parts.join(" ").toLowerCase().includes(q)
@@ -90,23 +156,49 @@ export function listsOf(data: State, view: View): Lists {
       .map((r) => r.name),
   )
   const match = (i: Issue) => kept.has(i.repo) && has(i.repo, i.title, `#${i.number}`, i.by ?? "", i.comment?.text ?? "", ...(i.labels ?? []).map((l) => l.name))
+  const isKind = (i: Issue) => view.kind === "all" || i.what === view.kind || i.state === view.kind
   const inRepos = (i: Issue) => !view.repos.length || view.repos.includes(i.repo)
-  const all = data.updates.filter((i) => match(i) && (view.kind === "all" || i.what === view.kind || i.state === view.kind))
+  const updates = data.updates.filter((i) => match(i) && isKind(i))
   const closed = data.closed.filter(match)
+  // Also what is not among the latest updates of its repo.
+  const everything = [...new Map([...(data.rest ?? []).filter(match), ...closed, ...updates].filter(isKind).map((i) => [keyOf(i), i])).values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const viewOf = (panel: string) => views[panel] ?? PLAIN
+
+  // A panel of one repo does not follow the repos that are picked.
+  const all = (panel: string) => {
+    if (panel === "closed") return closed.filter(inRepos)
+    const repo = repoOf(panel)
+    const from = looksBack(viewOf(panel)) ? everything : updates
+    return from.filter(repo ? (i) => i.repo === repo : inRepos)
+  }
+  const done = new Map<string, Issue[]>()
+  const issues = (panel: string) => {
+    const before = done.get(panel)
+    if (before) return before
+    const { sort, state, repos, labels, people } = viewOf(panel)
+    const hasLabels = labelTest(labels)
+    const found = all(panel).filter(
+      (i) =>
+        (state === "all" || panel === "closed" || i.state === state) &&
+        (!repos.length || !!repoOf(panel) || repos.includes(i.repo)) &&
+        (!labels.length || hasLabels((i.labels ?? []).map((l) => l.name))) &&
+        (!people.length || peopleOf(i).some((n) => people.includes(n))),
+    )
+    // Equal ones keep the order of their last activity.
+    if (sort !== "latest") found.sort(orders[sort])
+    done.set(panel, found)
+    return found
+  }
+
   // A search also keeps the repos that hold a matching issue.
-  const holds = new Set(q ? [...all, ...closed].map((i) => i.repo) : [])
-  const { sort } = view
+  const holds = new Set(q ? [...everything, ...closed].map((i) => i.repo) : [])
+  const { repoSort: sort, accounts } = viewOf("repos")
   const repos = data.repos
-    .filter((r) => kept.has(r.name) && (has(r.name) || holds.has(r.name)))
+    .filter((r) => kept.has(r.name) && (has(r.name) || holds.has(r.name)) && (!accounts.length || accounts.includes(ownerOf(r.name))))
     .sort(
       (a, b) =>
         (sort === "name" ? 0 : sort === "updatedAt" ? b.updatedAt.localeCompare(a.updatedAt) : b[sort] - a[sort]) ||
         short(a.name).localeCompare(short(b.name)),
     )
-  return { repos, updates: all.filter(inRepos), closed: closed.filter(inRepos), all }
-}
-
-export function issuesOf(panel: string, lists: Lists) {
-  const repo = repoOf(panel)
-  return repo ? lists.all.filter((i) => i.repo === repo) : panel === "closed" ? lists.closed : lists.updates
+  return { repos, issues, all }
 }

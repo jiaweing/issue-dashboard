@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { Kbd } from "@/components/ui/kbd"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import type { Issue } from "@/lib/issues"
+import { type Issue, ownerOf } from "@/lib/issues"
 import { cn } from "@/lib/utils"
 
 const clock = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
@@ -82,15 +82,21 @@ export function Avatar({ login, path, size = 20, className }: { login: string | 
         {login?.[0]}
       </span>
     )
-  return <img src={`https://avatars.githubusercontent.com/${path}?s=${size * 2}`} alt={login} crossOrigin="anonymous" loading="lazy" decoding="async" className={look} style={{ width: size, height: size }} />
+  return <img src={`https://avatars.githubusercontent.com/${path}?s=${Math.max(64, size * 2)}`} alt={login} crossOrigin="anonymous" loading="lazy" decoding="async" className={look} style={{ width: size, height: size }} />
 }
 
-// Who opened the issue, with its state on the corner of the picture.
-export function Opener({ issue, size = 24 }: { issue: Issue; size?: number }) {
+// The organization or account that a repo belongs to. GitHub finds its picture by the name.
+export function Owner({ repo, size, className }: { repo: string; size?: number; className?: string }) {
+  const name = ownerOf(repo)
+  return <Avatar login={name} path={name} size={size} className={className} />
+}
+
+// Where the issue belongs, with its state on the corner of the picture.
+export function Belongs({ issue, size = 24 }: { issue: Issue; size?: number }) {
   const isOpen = issue.state === "OPEN"
   return (
-    <span className="relative flex shrink-0" data-tip={`${isOpen ? "Open" : "Closed"}${issue.by ? `, opened by ${issue.by}` : ""}`}>
-      <Avatar login={issue.by} path={issue.avatar} size={size} className="cut-corner" />
+    <span className="relative flex shrink-0" data-tip={`${issue.repo}\n${isOpen ? "Open" : "Closed"}${issue.by ? `, opened by ${issue.by}` : ""}`}>
+      <Owner repo={issue.repo} size={size} className="cut-corner" />
       <span className={cn("absolute right-0 bottom-0 size-2 rounded-full", isOpen ? "bg-open" : "bg-closed")} />
     </span>
   )
