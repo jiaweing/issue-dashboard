@@ -21,5 +21,10 @@ export default defineConfig({
     // The tests pull a scrollbar, and Playwright hides them.
     launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] },
   },
+  // Recording slows the page down, so what measures its speed is not recorded.
+  projects: [
+    { name: "pages", grepInvert: /stay smooth/ },
+    { name: "speed", grep: /stay smooth/, use: { video: "off" } },
+  ],
   webServer: live ? undefined : { command: "bunx vite preview --port 4173 --strictPort", url: "http://localhost:4173" },
 })
