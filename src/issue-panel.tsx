@@ -246,14 +246,27 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
     if (to && !viewer.current?.isOpen()) onStep(to)
   })
 
+  const ready = !!detail
   useEffect(() => {
-    if (!replyTo || !target || replyTo !== keyOf(target)) return
-    const box = host?.querySelector<HTMLElement>("[data-reply] textarea, [data-reply] [contenteditable=true]")
-    if (!box) return
-    box.focus({ preventScroll: true })
-    box.scrollIntoView({ block: "center" })
-    onReply()
-  })
+    if (!replyTo || !target || !ready || replyTo !== keyOf(target)) return
+    // The skeleton has a box too, which goes away with the focus. So it tries until the real one has it.
+    const timer = setInterval(() => {
+      const box = [...(host?.querySelectorAll<HTMLElement>("[data-reply] textarea, [data-reply] [contenteditable=true]") ?? [])].find((el) => !el.closest("[inert], [aria-hidden=true], [aria-busy=true]"))
+      if (!box) return
+      if (box === document.activeElement) return onReply()
+      box.focus({ preventScroll: true })
+      box.scrollIntoView({ block: "center" })
+    }, 30)
+    // Whoever goes on with something else keeps the focus there.
+    const stop = new AbortController()
+    const drop = (e: Event) => !(e instanceof KeyboardEvent && e.repeat) && onReply()
+    addEventListener("keydown", drop, { capture: true, signal: stop.signal })
+    addEventListener("pointerdown", drop, { capture: true, signal: stop.signal })
+    return () => {
+      clearInterval(timer)
+      stop.abort()
+    }
+  }, [replyTo, target, ready, host])
 
   if (!shown) return null
   const { repo, number } = shown.target

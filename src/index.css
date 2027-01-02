@@ -130,6 +130,11 @@
   mask: radial-gradient(circle at calc(100% - 4px) calc(100% - 4px), transparent 6px, #000 6.5px);
 }
 
+/* A tooltip never catches the pointer. Radix puts a box of its own around it, which would cover what is below. */
+[data-radix-popper-content-wrapper]:has(> [data-slot="tooltip-content"]) {
+  pointer-events: none;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
