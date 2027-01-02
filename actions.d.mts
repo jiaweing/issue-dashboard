@@ -10,6 +10,7 @@ export type Task =
   | ({ do: "labels" | "people"; add: string[]; remove: string[] } & At)
   | { do: "create"; repo: string; title: string; body: string; labels: string[]; people: string[] }
   | { do: "rerun"; repo: string; run: number }
+  | { do: "renameLabel"; repo: string; from: string; to: string }
 // `number` is the number of a new issue.
 export type Result = { error?: string; number?: number }
 

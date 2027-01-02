@@ -113,7 +113,7 @@ export class Board extends DurableObject {
   async act(body) {
     const answer = await this.ask({ do: body })
     // The next look at a changed issue must not get the old one.
-    for (const t of body.tasks ?? []) for (const key of this.kept.keys()) if (key.startsWith(`${t.repo} ${t.number} `)) this.kept.delete(key)
+    for (const t of body.tasks ?? []) for (const key of this.kept.keys()) if (key.startsWith(t.number ? `${t.repo} ${t.number} ` : `${t.repo} `)) this.kept.delete(key)
     return answer
   }
 

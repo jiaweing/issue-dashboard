@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, SettingsIcon, SmartphoneIcon, UsersIcon } from "lucide-react"
+import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, PencilIcon, SettingsIcon, SmartphoneIcon, UsersIcon } from "lucide-react"
 import { QRCodeSVG } from "qrcode.react"
 import { type FormEvent, type ReactNode, useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -8,7 +8,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Editable, startEditing } from "@/editable"
+import { say } from "@/lib/actions"
 import { checkNames, namesIn, readToken, saveToken } from "@/lib/github"
+import { isPlainClick } from "@/lib/issues"
 import { boardOf, logOut, useLogin } from "@/lib/login"
 import { type Settings, setSettings, SPEEDS, STAYS, THEMES, TINT_COLORS, TINTS, useSettings } from "@/lib/settings"
 import { cn } from "@/lib/utils"
@@ -147,7 +150,7 @@ export function SettingsMenu({ install, board, hasFeed, at, onAt, onBoard }: Set
         <>
           <More text="Accounts" onClick={() => onAt({ open: true, accounts: true })}>
             {board ? <Faces board={board} /> : <UsersIcon />}
-            {board && <span className="truncate">{board.split("+").join(", ")}</span>}
+            {board && <span className="truncate">{boardName(board)}</span>}
           </More>
           <Pick title="Theme" options={THEMES} value={settings.theme} onPick={(theme) => setSettings({ theme })} />
           <div className="flex items-center justify-between gap-3 text-sm max-md:flex-col max-md:items-stretch max-md:gap-1">
@@ -270,6 +273,58 @@ function readRecent(): string[] {
   }
 }
 
+// The names that somebody gave their boards. The address stays the one of the accounts.
+const BOARD_NAMES = "issues-board-names"
+function readBoardNames(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(BOARD_NAMES) ?? "{}") ?? {}
+  } catch {
+    return {}
+  }
+}
+const accountsIn = (board: string) => board.split("+").join(", ")
+const boardName = (board: string) => readBoardNames()[board] || accountsIn(board)
+
+function SavedBoard({ board, onBoard }: { board: string; onBoard: (board: string) => void }) {
+  const [name, setName] = useState(() => boardName(board))
+  function save(next: string) {
+    const before = name
+    const write = (to: string) => {
+      const { [board]: _, ...others } = readBoardNames()
+      localStorage.setItem(BOARD_NAMES, JSON.stringify(to === accountsIn(board) ? others : { ...others, [board]: to }))
+      setName(to)
+    }
+    write(next)
+    say("Board renamed", {
+      undo: () => {
+        write(before)
+        say("Name restored")
+      },
+    })
+  }
+  return (
+    <div data-board={board} className="flex items-center">
+      <Button asChild variant="ghost" className="h-11 min-w-0 flex-1 justify-start gap-2 px-2 font-normal md:h-9">
+        <a
+          href={`/${board}`}
+          onClick={(e) => {
+            if (!isPlainClick(e)) return
+            e.preventDefault()
+            onBoard(board)
+          }}
+          onKeyDown={(e) => e.key === "F2" && startEditing(e.currentTarget)}
+        >
+          <Faces board={board} />
+          <Editable start="double" className="min-w-0 flex-1 truncate" value={name} label="Name of the board" maxLength={60} onSave={save} />
+        </a>
+      </Button>
+      <Button type="button" variant="ghost" size="icon" className="shrink-0 text-muted-foreground max-md:size-11" aria-label={`Rename ${name}`} data-tip="Rename" data-keys="F2" onClick={(e) => startEditing(e.currentTarget.parentElement)}>
+        <PencilIcon />
+      </Button>
+    </div>
+  )
+}
+
 // The names are checked before the board opens, so a typo never leads to an empty page.
 export function BoardForm({ board, onBoard, className }: { board: string; onBoard: (board: string) => void; className?: string }) {
   const [names, setNames] = useState(board.split("+").join(", "))
@@ -344,10 +399,7 @@ export function BoardForm({ board, onBoard, className }: { board: string; onBoar
       {recent.length > 0 && (
         <div className="-mx-2">
           {recent.map((b) => (
-            <Button key={b} variant="ghost" className="h-11 w-full justify-start gap-2 px-2 font-normal md:h-9" onClick={() => onBoard(b)}>
-              <Faces board={b} />
-              <span className="truncate">{b.split("+").join(", ")}</span>
-            </Button>
+            <SavedBoard key={b} board={b} onBoard={onBoard} />
           ))}
         </div>
       )}

@@ -23,6 +23,8 @@ const WRITES = {
   people: { ...issue, add: isNames, remove: isNames },
   create: { repo: isRepo, title: isText(256), body: isText(65_000, 0), labels: isNames, people: isNames },
   rerun: { repo: isRepo, run: isNumber },
+  // In every issue of the repo.
+  renameLabel: { repo: isRepo, from: isText(100), to: isText(50) },
 };
 const ASKS = {
   me: {},
@@ -169,6 +171,9 @@ export function gitHub(send, { isApp = false } = {}) {
     },
     async rerun(t) {
       await call('POST', `/repos/${t.repo}/actions/runs/${t.run}/rerun-failed-jobs`);
+    },
+    async renameLabel(t) {
+      await call('PATCH', `/repos/${t.repo}/labels/${encodeURIComponent(t.from)}`, { new_name: t.to }).catch((e) => { throw e.status === 422 ? new Refused(`GitHub refused the name "${t.to}". Another label may have it already.`, 422) : e; });
     },
   };
 

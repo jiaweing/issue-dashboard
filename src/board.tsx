@@ -1,12 +1,13 @@
-import { CheckIcon, CircleCheckIcon, CircleDotIcon, CircleSlashIcon, Columns3Icon, CopyIcon, CopyXIcon, ExternalLinkIcon, FilterIcon, FilterXIcon, HashIcon, LinkIcon, LockIcon, MessageSquareIcon, PanelRightOpenIcon, PlayIcon, PlusIcon, SquareArrowOutUpRightIcon, SquareCheckIcon, TagIcon, TypeIcon, UserPlusIcon } from "lucide-react"
-import { createContext, type KeyboardEvent, type MouseEvent, memo, type ReactNode, use, useRef, useState } from "react"
+import { CheckIcon, CircleCheckIcon, CircleDotIcon, CircleSlashIcon, Columns3Icon, CopyIcon, CopyXIcon, ExternalLinkIcon, FilterIcon, FilterXIcon, HashIcon, LinkIcon, LockIcon, MessageSquareIcon, PanelRightOpenIcon, PencilIcon, PlayIcon, PlusIcon, SquareArrowOutUpRightIcon, SquareCheckIcon, TagIcon, TypeIcon, UserPlusIcon } from "lucide-react"
+import { createContext, type KeyboardEvent, type MouseEvent, memo, type ReactNode, use, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu"
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
+import { Editable, startEditing } from "@/editable"
 import { Tags } from "@/issue-panel"
-import { closeIssues, openWindow, type Reason, reopenIssues, useActions } from "@/lib/actions"
+import { closeIssues, openWindow, type Reason, reopenIssues, setTitle, useActions, useMayWrite } from "@/lib/actions"
 import { countLink } from "@/lib/count"
 import { ago, type Issue, isPlainClick, keyOf, ownerOf, pathOf, type Repo, short } from "@/lib/issues"
 import { useSettings } from "@/lib/settings"
@@ -89,6 +90,11 @@ type ItemProps = {
   now: number
 }
 
+// One click opens the issue, a double click renames it.
+function IssueTitle({ issue, className }: { issue: Issue; className?: string }) {
+  return <Editable start="double" label="Title" className={className} value={issue.title} canEdit={useMayWrite(issue.repo)} onSave={(title) => setTitle(issue, title)} />
+}
+
 export const IssueItem = memo(function IssueItem({ issue, time, note, fresh, layout, comments, oneRepo, on, picked }: ItemProps) {
   const key = keyOf(issue)
   const size = layout === "compact" ? 20 : 24
@@ -136,7 +142,7 @@ export const IssueItem = memo(function IssueItem({ issue, time, note, fresh, lay
       {layout === "compact" && (
         <>
           {face}
-          <span className="min-w-0 flex-1 truncate">{issue.title}</span>
+          <IssueTitle issue={issue} className="min-w-0 flex-1 truncate" />
           <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground tabular-nums">{where}</span>
           <span className="w-7 shrink-0 text-right">{when}</span>
         </>
@@ -145,7 +151,7 @@ export const IssueItem = memo(function IssueItem({ issue, time, note, fresh, lay
         <>
           {face}
           <span className="min-w-0 flex-1 wrap-anywhere">
-            {issue.title}
+            <IssueTitle issue={issue} className="block" />
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
               {where}
               {note && ` · ${note}`}
@@ -168,7 +174,7 @@ export const IssueItem = memo(function IssueItem({ issue, time, note, fresh, lay
             {count}
             {when}
           </span>
-          <span className={cn("wrap-anywhere", layout === "grid" && "line-clamp-3")}>{issue.title}</span>
+          <IssueTitle issue={issue} className={cn("wrap-anywhere", layout === "grid" && "line-clamp-3")} />
           <Tags labels={issue.labels} max={layout === "grid" ? 2 : 4} />
           {comment && (
             <span data-peek={key} className="space-y-1 text-xs text-muted-foreground">
@@ -226,6 +232,7 @@ export function usePicks(picked: string[], setPicked: (keys: string[]) => void, 
     onKeyDown(e: KeyboardEvent<HTMLElement>) {
       const row = rowOf(e)
       if (!row || e.altKey) return
+      if (e.key === "F2" && startEditing(row)) return e.preventDefault()
       const key = row.dataset.key!
       if (e.key === " " && row.tagName === "A") {
         e.preventDefault()
@@ -292,8 +299,12 @@ export function Rows({ kind, panel, picks, menu, className, children }: RowsProp
     const row = rowOf({ target })
     if (!row) return
     setKey(row.dataset.key!)
+    mark(row)
     setHeld(true)
   }, phone)
+  useEffect(() => {
+    if (!held && phone) mark(null)
+  }, [held, phone])
   return (
     <>
       <ContextMenu onOpenChange={(open) => !open && mark(null)}>
@@ -385,7 +396,7 @@ export const linksOf = (issues: Issue[]) => issues.map((i) => i.url).join("\n")
 export const linesOf = (issues: Issue[]) => issues.map((i) => `${keyOf(i)} ${i.title}\n${i.url}`).join("\n")
 
 // Only for issues that may be changed from here.
-function Changes({ issues, onClosed }: { issues: Issue[]; onClosed: () => void }) {
+function Changes({ issues, onClosed, onRename }: { issues: Issue[]; onClosed: () => void; onRename?: () => void }) {
   const { repos } = useActions()
   if (!issues.every((i) => repos.has(i.repo))) return null
   const open = issues.filter((i) => i.state === "OPEN")
@@ -418,6 +429,13 @@ function Changes({ issues, onClosed }: { issues: Issue[]; onClosed: () => void }
         <Item onSelect={() => reopenIssues(issues)}>
           <CircleDotIcon />
           Reopen
+        </Item>
+      )}
+      {onRename && (
+        <Item onSelect={onRename}>
+          <PencilIcon />
+          Rename
+          <Keys>F2</Keys>
         </Item>
       )}
       <Item onSelect={() => openWindow({ what: "labels", issues })}>
@@ -480,7 +498,7 @@ export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, on
         <ExternalLinkIcon />
         Open on GitHub
       </Item>
-      <Changes issues={issues} onClosed={onClosed} />
+      <Changes issues={issues} onClosed={onClosed} onRename={() => startEditing(document.querySelector("[data-menu]"))} />
       <Gap />
       <Item onSelect={() => onToggle(issue)}>
         <SquareCheckIcon />

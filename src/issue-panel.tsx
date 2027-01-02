@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button"
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { ResizableGrip } from "@/components/ui/resizable"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
-import { isAsking, useActions } from "@/lib/actions"
+import { Editable, startEditing } from "@/editable"
+import { isAsking, setTitle, useActions } from "@/lib/actions"
 import { ago, type Detail, isPlainClick, type Issue, keyOf, short, type Tag, type Target } from "@/lib/issues"
 import { readDetail } from "@/lib/source"
 import { useSwipe } from "@/lib/touch"
@@ -15,7 +16,7 @@ import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
 import { openPicture, Pictures, usePictures, type Viewer } from "@/pictures"
 import { Avatar } from "@/tip"
-import { CommentBox, CommentForm, commentIn, IssueButtons, NoteText, OwnComment, TitleForm, useCommentEdit } from "@/writing"
+import { CommentBox, CommentForm, commentIn, IssueButtons, NoteText, OwnComment, useCommentEdit } from "@/writing"
 
 const ISSUE_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)(?:#.*)?$/
 
@@ -131,14 +132,15 @@ export const Html = memo(function Html({ html, repos, onOpen }: { html: string; 
   )
 })
 
-export function Tags({ labels, max = 99 }: { labels: Tag[] | undefined; max?: number }) {
+type TagsProps = { labels: Tag[] | undefined; max?: number; onRename?: (from: string, to: string) => void; onRenaming?: (on: boolean) => void }
+export function Tags({ labels, max = 99, onRename, onRenaming }: TagsProps) {
   if (!labels?.length) return null
   return (
     <span className="flex flex-wrap gap-1">
       {labels.slice(0, max).map((l) => (
         <Badge key={l.name} variant="secondary" className="max-w-full gap-1.5 font-normal">
           <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: `#${l.color}` }} />
-          <span className="truncate">{l.name}</span>
+          {onRename ? <Editable className="truncate" value={l.name} label="Label" maxLength={50} onSave={(to) => onRename(l.name, to)} onEditing={onRenaming} /> : <span className="truncate">{l.name}</span>}
         </Badge>
       ))}
     </span>
@@ -167,6 +169,7 @@ type Props = {
   next: Target | undefined
   onStep: (t: Target) => void
   onOpen: (t: Target) => void
+  onLabel: (issue: Issue, from: string, to: string) => void
   onClose: () => void
 }
 
@@ -207,7 +210,7 @@ function Edge({ width, onWidth }: { width: number; onWidth: (w: number) => void 
   )
 }
 
-export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, onClose }: Props) {
+export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, onLabel, onClose }: Props) {
   const phone = usePhone()
   const [width, setWidth] = useState(() => Number(localStorage.getItem("issues-panel-width")) || WIDTH)
   const [host, setHost] = useState<HTMLElement | null>(null)
@@ -223,7 +226,7 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   useEffect(() => {
     if (!target) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || viewer.current?.isOpen() || isAsking() || (e.target as Element).closest("input, textarea, select")) return
+      if (e.ctrlKey || e.metaKey || e.altKey || viewer.current?.isOpen() || isAsking() || (e.target as Element).closest("input, textarea, select, [contenteditable]")) return
       const to = e.key === "j" ? next : e.key === "k" ? prev : undefined
       if (to) onStep(to)
     }
@@ -233,10 +236,10 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
 
   const { me, repos: writable, edits, note } = useActions()
   const { edit, start, stop } = useCommentEdit(shown?.target)
-  const [isTitling, setTitling] = useState(false)
+  const [isRenaming, setRenaming] = useState(false)
   useEffect(() => {
     stop()
-    setTitling(false)
+    setRenaming(false)
   }, [target])
 
   // Chrome's scrollTo returns a promise, which React would take for a cleanup.
@@ -290,8 +293,9 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
       )}
       <DrawerBody ref={text} tabIndex={-1} data-pictures="" {...(phone && swipe)} className="space-y-6 px-4 pt-2 pb-10 outline-none md:px-6">
         <div className="space-y-3">
-          <Title className={cn("text-xl leading-snug wrap-anywhere", mine && isTitling && "sr-only")}>{title}</Title>
-          {mine && isTitling && <TitleForm issue={mine} onDone={() => setTitling(false)} />}
+          <Title className="text-xl leading-snug wrap-anywhere">
+            <Editable key={keyOf(shown.target)} className="block" value={title} label="Title" canEdit={!!mine} onSave={(next) => mine && setTitle(mine, next)} />
+          </Title>
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             {state && (
               <Badge variant="secondary" className="gap-1.5">
@@ -306,9 +310,12 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
               </span>
             )}
           </div>
-          <Tags labels={labels} />
+          <div key={`labels ${keyOf(shown.target)}`}>
+            <Tags labels={labels} onRename={mine ? (from, to) => onLabel(mine, from, to) : undefined} onRenaming={setRenaming} />
+            {isRenaming && <p className="pt-1.5 text-xs text-muted-foreground">The new name shows in every issue of {short(repo)}.</p>}
+          </div>
           {people.length > 0 && <p className="text-sm text-muted-foreground">Assigned to {people.join(", ")}</p>}
-          {mine && <IssueButtons issue={mine} onTitle={() => setTitling(true)} />}
+          {mine && <IssueButtons issue={mine} onTitle={() => startEditing(text.current)} />}
         </div>
         {failed ? (
           <div className="space-y-3 py-8 text-center text-sm text-muted-foreground">

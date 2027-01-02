@@ -192,6 +192,8 @@ async function change(task) {
     repos.push(repo.id);
     await follow();
   }
+  // A new name does not move the time of the issues, so their labels are read again.
+  if (task.do === 'renameLabel') for (const extra of extras.values()) if (extra.labels.some((l) => l.name === task.from)) extra.at = '';
   return result;
 }
 

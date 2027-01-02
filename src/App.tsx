@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { BoardName, IssuePanel } from "@/issue-panel"
-import { connect, openWindow, pruneEdits, say, useActions, withEdits } from "@/lib/actions"
+import { connect, openWindow, pruneEdits, renameLabel, say, useActions, withEdits } from "@/lib/actions"
 import { countPage } from "@/lib/count"
 import { readToken } from "@/lib/github"
 import { useInstall } from "@/lib/install"
@@ -26,7 +26,7 @@ import { freshKey, HISTORY_MS, useHistory, useIssues } from "@/lib/source"
 import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices, withRest } from "@/lib/stats"
 import { usePull } from "@/lib/touch"
 import { cn } from "@/lib/utils"
-import { BOARD, type Board, DEFAULTS, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, looksBack, MOD, type PanelView, PLAIN, repoOf, savePanelViews, titleOf, useMedia, usePhone, useWide, type View } from "@/lib/view"
+import { BOARD, type Board, DEFAULTS, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, looksBack, MOD, nameOf, type PanelView, PLAIN, repoOf, savePanelViews, useMedia, usePhone, useWide, type View } from "@/lib/view"
 import { PanelFilter, UNFILTERED } from "@/panel-filter"
 import { Panels, toTop } from "@/panels"
 import { AccountMenu, BoardForm, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
@@ -201,6 +201,12 @@ export default function App() {
     toTop(panel)
     setShown(SHOWN)
     setSaved((all) => ({ ...all, [panel]: { ...PLAIN, ...all[panel], ...change } }))
+  }
+  // The filters go on with the new name of a label, and with the old one where another repo still has it.
+  function carryLabel(repo: string, from: string, to: string) {
+    const stays = [...everyIssue.values()].some((i) => i.repo !== repo && i.labels?.some((l) => l.name === from))
+    const swap = (labels: string[]) => (labels.includes(from) ? [...new Set(labels.flatMap((l) => (l === from ? (stays ? [from, to] : [to]) : [l])))] : labels)
+    setSaved((all) => Object.fromEntries(Object.entries(all).map(([panel, v]) => [panel, { ...v, labels: swap(v.labels) }])))
   }
   const panels = state ? layout.panels.filter((p) => !repoOf(p) || known.has(repoOf(p)!)) : layout.panels
   const shownPanels = panels.length ? panels : BOARD.panels
@@ -377,7 +383,8 @@ export default function App() {
         >
           {issues.slice(0, shown).map((i) => (
             <IssueItem
-              key={`${i.url} ${closed ? i.closedAt : i.updatedAt}`}
+              // The same row after a change, so that a title goes on being edited.
+              key={i.url}
               issue={i}
               time={timeOf(i)}
               note={byAge ? "opened" : closed ? undefined : i.what}
@@ -595,7 +602,7 @@ export default function App() {
                         <DropdownMenuContent align="end" className="w-56">
                           {[...Object.keys(LISTS), ...layout.panels.filter(repoOf)].map((id) => (
                             <DropdownMenuCheckboxItem key={id} checked={layout.panels.includes(id)} onCheckedChange={() => togglePanel(id)} onSelect={(e) => e.preventDefault()}>
-                              <span className="truncate">{titleOf(id)}</span>
+                              <span className="truncate">{nameOf(layout, id)}</span>
                             </DropdownMenuCheckboxItem>
                           ))}
                           <DropdownMenuSeparator />
@@ -815,6 +822,7 @@ export default function App() {
             next={at >= 0 ? around[at + 1] : undefined}
             onStep={(to) => openIssue(to, from, true)}
             onOpen={(to) => openIssue(to)}
+            onLabel={(issue, label, to) => renameLabel(issue.repo, label, to, everyIssue.has(keyOf(issue)) ? [...everyIssue.values()] : [issue, ...everyIssue.values()], (old, now) => carryLabel(issue.repo, old, now))}
             onClose={closeIssue}
           />
           <ChangeWindow listed={[...everyIssue.values()]} onOpen={(to) => openIssue(to)} />

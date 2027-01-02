@@ -43,6 +43,8 @@ const listen = (tell: () => void) => {
   return () => void listeners.delete(tell)
 }
 export const useActions = () => useSyncExternalStore(listen, () => store)
+// Whether the issues of a repo may be changed from here.
+export const useMayWrite = (repo: string) => useSyncExternalStore(listen, () => store.repos.has(repo))
 export const isAsking = () => !!store.asking
 export const openWindow = (asking: Asking | null) => put({ asking })
 
@@ -217,6 +219,14 @@ async function follow(job: Saved, isNew = false): Promise<Result[]> {
   })
   // What did not happen must not stay on screen.
   for (const key of failed) edits.delete(key)
+  // A label has a new name in many issues at once. They are the ones that changed with this job.
+  if (job.tasks[0].do === "renameLabel")
+    for (const [key, edit] of edits) {
+      if (edit.since !== job.at) continue
+      turns.set(key, (turns.get(key) ?? 0) + 1)
+      if (results[0].error) edits.delete(key)
+      else edits.set(key, { ...edit, done: Date.now() })
+    }
   put({ edits, turns })
   const errors = results.filter((r) => r.error)
   if (errors.length) say(results.length > 1 ? `${errors.length} of ${results.length} failed. ${errors[0].error}` : errors[0].error!, { bad: true })
@@ -279,7 +289,27 @@ export async function addComment(issue: Target, body: string) {
 }
 export const editComment = (issue: Target, comment: number, body: string) => simple({ do: "editComment", ...atOf(issue), comment, body }, "Comment saved")
 export const deleteComment = (issue: Target, comment: number) => simple({ do: "deleteComment", ...atOf(issue), comment }, "Comment deleted")
-export const setTitle = (issue: Issue, title: string) => simple({ do: "title", ...atOf(issue), title }, "Title saved", [[issue, { title }]])
+const undoOf = (run: () => unknown) => ({
+  undo: () => {
+    put({ note: null })
+    run()
+  },
+})
+export async function setTitle(issue: Issue, title: string) {
+  const fine = isFine(await start([{ do: "title", ...atOf(issue), title }], [[issue, { title }]]))
+  if (fine) say("Title saved", undoOf(() => setTitle({ ...issue, title }, issue.title)))
+  return fine
+}
+/** `issues` are all that are on this page, so that they show the new name at once. `then` runs after it and after its undo. */
+export async function renameLabel(repo: string, from: string, to: string, issues: Issue[], then: (from: string, to: string) => void) {
+  const renamed = issues.flatMap((i) => (i.repo === repo && i.labels?.some((l) => l.name === from) ? [{ ...i, labels: i.labels.map((l) => (l.name === from ? { ...l, name: to } : l)) }] : []))
+  const fine = isFine(await start([{ do: "renameLabel", repo, from, to }], renamed.map((i) => [i, { labels: i.labels }])))
+  options.delete(repo)
+  if (!fine) return false
+  then(from, to)
+  say("Label renamed", undoOf(() => renameLabel(repo, to, from, renamed, then)))
+  return true
+}
 export const rerun = (repo: string, run: number) => simple({ do: "rerun", repo, run }, "Started again")
 
 export async function setLabels(issues: Issue[], add: Tag[], remove: string[]) {

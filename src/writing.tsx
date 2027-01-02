@@ -1,9 +1,8 @@
 import { ChevronDownIcon, CircleCheckIcon, CircleDotIcon, PencilIcon, TagIcon, Trash2Icon, UserPlusIcon } from "lucide-react"
-import { type FormEvent, type KeyboardEvent, useState } from "react"
+import { type KeyboardEvent, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { addComment, ask, closeIssues, editComment, openWindow, reopenIssues, say, setDraft, setTitle, useActions, useDraft } from "@/lib/actions"
+import { addComment, ask, closeIssues, editComment, openWindow, reopenIssues, say, setDraft, useActions, useDraft } from "@/lib/actions"
 import { type Issue, keyOf, type Target } from "@/lib/issues"
 import { cn } from "@/lib/utils"
 import { MOD } from "@/lib/view"
@@ -60,31 +59,6 @@ export function IssueButtons({ issue, onTitle }: { issue: Issue; onTitle: () => 
         Edit title
       </Button>
     </div>
-  )
-}
-
-// `data-edit` keeps Escape for the field: it cancels the edit and leaves the issue open.
-export function TitleForm({ issue, onDone }: { issue: Issue; onDone: () => void }) {
-  const [title, setText] = useState(issue.title)
-  function save(e: FormEvent) {
-    e.preventDefault()
-    const next = title.trim()
-    if (!next) return
-    onDone()
-    if (next !== issue.title) setTitle(issue, next)
-  }
-  return (
-    <form data-edit="" onSubmit={save} className="space-y-2" onKeyDown={(e) => e.key === "Escape" && onDone()}>
-      <Input autoFocus aria-label="Title" maxLength={256} className="max-md:h-11" value={title} onChange={(e) => setText(e.target.value)} />
-      <div className="flex gap-2">
-        <Button type="submit" className="max-md:h-11" disabled={!title.trim()}>
-          Save
-        </Button>
-        <Button type="button" variant="ghost" className="max-md:h-11" onClick={onDone}>
-          Cancel
-        </Button>
-      </div>
-    </form>
   )
 }
 
