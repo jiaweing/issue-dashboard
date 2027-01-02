@@ -65,6 +65,7 @@ async function gitHub(req) {
   if (/^issues\/comments\/\d+$/.test(rest)) return answer({ user: { login: REPO[repo].writers[0] }, issue_url: `https://api.github.com/repos/${repo}/issues/1`, body: `A comment in ${repo}` })
   if (/^issues\/\d+$/.test(rest)) return answer(issueOf(repo, Number(rest.split("/")[1])))
   if (rest === "issues") return answer([issueOf(repo, 1)])
+  if (rest === "issues/comments" || rest === "issues/1/comments") return answer([{ id: 55, body: `A comment in ${repo}` }])
   if (rest === "labels") return answer([{ name: "bug", color: "ff0000" }])
   if (rest === "assignees") return answer([{ login: name }])
   if (rest === "actions/runs") return answer({ workflow_runs: [] })
@@ -282,7 +283,7 @@ test("every question is answered only with what the one who asks may see", async
 })
 
 test("GitHub is read with the login of who asks", async () => {
-  for (const rest of ["issues/1", "issues/comments/55"]) {
+  for (const rest of ["issues/1", "issues/1/comments", "issues/comments"]) {
     const path = `/api/github/repos/${SECRET}/${rest}`
     assert.equal((await call("friend", "GET", path)).status, 404)
     const { status, text } = await call("owner", "GET", path)
@@ -295,7 +296,7 @@ test("GitHub is read with the login of who asks", async () => {
     assert.match((await call("owner", method, path, { body })).text, PRIVATE.owner)
   }
   // Not even the owner gets more than the page needs through here.
-  for (const path of ["/user/repos", "/user/emails", `/repos/${SECRET}`, `/repos/${SECRET}/contents/a`, "/repos/../user"]) {
+  for (const path of ["/user/repos", "/user/emails", `/repos/${SECRET}`, `/repos/${SECRET}/contents/a`, `/repos/${SECRET}/issues/comments/55`, "/repos/../user"]) {
     assert.ok([403, 404].includes((await call("owner", "GET", `/api/github${path}`)).status), path)
     assert.deepEqual(asked, [], path)
   }

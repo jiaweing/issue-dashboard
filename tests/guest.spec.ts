@@ -32,7 +32,8 @@ async function open(page: Page, baseURL: string, { path = "/", width = 1440 } = 
   })
   await page.goto(path)
   await expect(page.locator("[data-list] [data-key^=acme]").first()).toBeAttached()
-  await expect(page.getByRole("button", { name: "New issue", exact: true })).toBeVisible()
+  // An open issue hides the board behind it.
+  await expect(page.getByRole("button", { name: path === "/" ? "New issue" : "Log in to comment", exact: true })).toBeVisible()
   return sent
 }
 const prompt = (page: Page) => page.getByRole("dialog", { name: "Log in to change issues" })
@@ -99,7 +100,7 @@ for (const width of [1440, 390])
     // After the login somebody is back at the issue, and now it may ask what they can change.
     await panel.getByRole("button", { name: "Log in to comment" }).click()
     await prompt(page).getByRole("link", { name: "Log in with GitHub" }).click()
-    await expect(page.getByRole("button", { name: "Account of friend" })).toBeAttached()
+    await expect(page.getByRole("button", { name: "Account of friend", includeHidden: true }).first()).toBeAttached()
     await expect(panel).toContainText("The text of it")
     expect(new URL(page.url()).pathname).toBe(`/${REPO}/1`)
     expect(new URL(page.url()).hash).toBe("")
