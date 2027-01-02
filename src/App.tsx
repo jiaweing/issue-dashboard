@@ -507,7 +507,7 @@ export default function App() {
                     <span
                       ref={pager.mark}
                       aria-hidden
-                      className="absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/3)] rounded-md bg-background shadow-sm transition-transform duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none dark:bg-input/30"
+                      className="absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/3)] rounded-md bg-background shadow-sm transition-transform duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none dark:bg-input"
                       style={pager.markStyle}
                     />
                     {pages.map((p) => (
