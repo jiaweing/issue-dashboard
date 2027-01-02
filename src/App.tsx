@@ -415,6 +415,14 @@ export default function App() {
     if (!goWanted()) focusKey(lastOpen.current.from, lastOpen.current.key)
   }
   useCardFocus()
+  // The first click of a double click opens the issue. It makes way for the title in the list.
+  useEffect(() => {
+    if (!target) return
+    const makeWay = () => document.querySelector("[data-list] [data-edit]") && closeIssue()
+    makeWay()
+    document.addEventListener("focusin", makeWay)
+    return () => document.removeEventListener("focusin", makeWay)
+  })
 
   const does: Partial<Record<KeyId, (e: KeyboardEvent) => boolean | void>> = {
     commands: () => setCommands(!commands),

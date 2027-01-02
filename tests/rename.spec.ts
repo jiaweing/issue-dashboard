@@ -211,6 +211,9 @@ test.describe("with a finger", () => {
     await page.keyboard.type("By a finger")
     await page.keyboard.press("Enter")
     await expect(card).toContainText("By a finger")
+    // A change that is still on its way goes on after a refresh, and then it would be here twice.
+    await expect.poll(() => tasks.length).toBe(1)
+    await page.waitForFunction(() => !localStorage.getItem("issues-jobs"))
 
     await card.dispatchEvent("touchend", { touches: [], changedTouches: [touch], targetTouches: [] })
     await page.goto(`/${MINE}/2`)

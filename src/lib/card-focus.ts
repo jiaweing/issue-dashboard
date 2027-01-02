@@ -67,11 +67,19 @@ export const focusKey = (panel: string, key: string) => {
 
 const WINDOW = "[role=dialog], [role=alertdialog], [role=menu]"
 
+const hasLostFocus = () => last?.isHeld && (!document.activeElement || document.activeElement === document.body) && !document.querySelector(WINDOW)
+
 // New data or a change can take away the card with the focus. Then the focus goes to the card in its place.
 function restore() {
-  if (!last?.isHeld || last.el.isConnected || (document.activeElement && document.activeElement !== document.body) || document.querySelector(WINDOW)) return
-  focusCard(lastCard())
+  if (hasLostFocus() && !last!.el.isConnected) focusCard(lastCard())
 }
+// A window that a key opened has no button to give the focus back to.
+function restoreAfterWindow() {
+  if (!hasLostFocus()) return
+  if (last!.el.isConnected) last!.el.focus({ preventScroll: true })
+  else focusCard(lastCard())
+}
+const isWindow = (node: Node) => node instanceof Element && (node.matches(WINDOW) || !!node.querySelector(WINDOW))
 
 // Call it in the part that draws the lists.
 export function useCardFocus() {
@@ -88,7 +96,9 @@ export function useCardFocus() {
       if (last && e.target instanceof Element && !e.target.closest(`${WINDOW}, ${CARD}`)) last.isHeld = false
     }
     // A window gives the focus back after it is gone, to a card that may be gone too.
-    const windows = new MutationObserver(() => setTimeout(restore, 20))
+    const windows = new MutationObserver((changes) => {
+      if (changes.some((c) => [...c.removedNodes].some(isWindow))) setTimeout(restoreAfterWindow, 20)
+    })
     windows.observe(document.body, { childList: true })
     const stop = new AbortController()
     document.addEventListener("focusin", onFocus, { signal: stop.signal })

@@ -18,7 +18,7 @@ export function startEditing(inside: Element | null | undefined) {
 const tidy = (text: string) => text.replace(/\s+/g, " ").trim()
 const stop = (e: SyntheticEvent) => e.stopPropagation()
 /** Milliseconds in which a closing menu or window gives the focus back to somewhere else. */
-const SETTLE = 800
+const SETTLE = 1500
 /** Milliseconds and pixels between the two clicks of a double click. */
 const DOUBLE = 400
 const NEAR = 6
