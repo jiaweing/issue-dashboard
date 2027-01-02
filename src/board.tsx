@@ -604,7 +604,7 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
   const isPhone = usePhone()
   function choose(n: string) {
     if (onOut && (alt.current || out.includes(n))) return onOut(n)
-    if (!picked.includes(n)) memory.add(what, { id: n })
+    if (single || !picked.includes(n)) memory.add(what, { id: n })
     if (hasAll && shift.current && anchor.current) onChange([...new Set([...picked, ...between(free, anchor.current, n)])])
     else onChange(toggled(picked, n))
     anchor.current = n
