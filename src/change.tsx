@@ -13,7 +13,7 @@ import { isStroke } from "@/lib/shortcuts"
 import { readTemplate, type Template } from "@/lib/templates"
 import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
-import { MyAvatar, WritingBox } from "@/writing-box"
+import { WritingBox } from "@/writing-box"
 import { InsertDrawer } from "@/writing-menu"
 
 const shut = () => openWindow(null)
@@ -415,27 +415,22 @@ function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => 
   ] as const
   return (
     <Frame title="New issue" action={<Act text={busy ? "Creating" : "Create"} disabled={busy || !title.trim()} onClick={save} />} className="space-y-2">
-      <div className="flex gap-2">
-        <MyAvatar className="mt-1.5 max-md:mt-2.5" />
-        <div className="min-w-0 flex-1 space-y-2">
-          <Input
-            autoFocus
-            aria-label="Title"
-            placeholder="Title"
-            maxLength={256}
-            className="max-md:h-11"
-            disabled={busy}
-            value={title}
-            onChange={(e) => setDraft("new title", e.target.value)}
-            onKeyDown={(e) => {
-              if (!isStroke(e.nativeEvent, "Mod+Enter")) return
-              e.preventDefault()
-              save()
-            }}
-          />
-          <WritingBox repo={repo} label="Description" placeholder="Description" fieldClass="min-h-32" disabled={busy} value={body} onChange={(to) => setDraft("new body", to)} onSend={save} />
-        </div>
-      </div>
+      <Input
+        autoFocus
+        aria-label="Title"
+        placeholder="Title"
+        maxLength={256}
+        className="max-md:h-11"
+        disabled={busy}
+        value={title}
+        onChange={(e) => setDraft("new title", e.target.value)}
+        onKeyDown={(e) => {
+          if (!isStroke(e.nativeEvent, "Mod+Enter")) return
+          e.preventDefault()
+          save()
+        }}
+      />
+      <WritingBox repo={repo} label="Description" placeholder="Description" fieldClass="min-h-32" disabled={busy} value={body} onChange={(to) => setDraft("new body", to)} onSend={save} />
       <div className="-mx-2">
         {rows.map((r) => (
           <Button key={r.to} variant="ghost" className={cn(line, "px-2 has-[>svg]:px-2 md:h-9")} disabled={busy} onClick={() => setPage(r.to)}>

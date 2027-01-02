@@ -7,7 +7,7 @@ import { plain, withEndings } from "@/lib/endings"
 import { type Issue, keyOf, type Target } from "@/lib/issues"
 import { keyHint } from "@/lib/keys"
 import { cn } from "@/lib/utils"
-import { MyAvatar, WritingBox } from "@/writing-box"
+import { WritingBox } from "@/writing-box"
 import type { Person } from "@/writing-menu"
 
 // What the last change came to, with the way back if there is one.
@@ -79,29 +79,25 @@ export function CommentBox({ issue, people }: { issue: Issue; people: Person[] }
   }
   const send = () => run(() => addComment(issue, text))
   return (
-    // In line with the pictures of the comments below.
-    <div className="flex gap-2 pl-4">
-      <MyAvatar className="mt-2" />
-      <div className="min-w-0 flex-1 space-y-2">
-        <WritingBox repo={issue.repo} label="Comment" placeholder="Write a comment" disabled={busy} value={text} onChange={(to) => setDraft(key, to)} onSend={send} people={people} />
-        {!empty && (
-          <div className="flex flex-wrap gap-2">
-            <Button className="max-md:h-11" disabled={busy} data-tip="Send" {...keyHint("send")} onClick={send}>
-              {busy ? "Sending" : "Comment"}
+    <div className="space-y-2">
+      <WritingBox repo={issue.repo} label="Comment" placeholder="Write a comment" disabled={busy} value={text} onChange={(to) => setDraft(key, to)} onSend={send} people={people} />
+      {!empty && (
+        <div className="flex flex-wrap gap-2">
+          <Button className="max-md:h-11" disabled={busy} data-tip="Send" {...keyHint("send")} onClick={send}>
+            {busy ? "Sending" : "Comment"}
+          </Button>
+          <div className="flex">
+            <Button variant="ghost" className="max-md:h-11" disabled={busy} onClick={() => run(() => (isOpen ? closeIssues([issue], "completed", { comment: text }) : reopenIssues([issue], text)))}>
+              {isOpen ? "Comment and close" : "Comment and reopen"}
             </Button>
-            <div className="flex">
-              <Button variant="ghost" className="max-md:h-11" disabled={busy} onClick={() => run(() => (isOpen ? closeIssues([issue], "completed", { comment: text }) : reopenIssues([issue], text)))}>
-                {isOpen ? "Comment and close" : "Comment and reopen"}
+            {isOpen && (
+              <Button variant="ghost" size="icon" className="max-md:size-11" disabled={busy} aria-label="Choose why it is closed" data-tip="Choose why it is closed" onClick={() => openWindow({ what: "close", issues: [issue], comment: text })}>
+                <ChevronDownIcon />
               </Button>
-              {isOpen && (
-                <Button variant="ghost" size="icon" className="max-md:size-11" disabled={busy} aria-label="Choose why it is closed" data-tip="Choose why it is closed" onClick={() => openWindow({ what: "close", issues: [issue], comment: text })}>
-                  <ChevronDownIcon />
-                </Button>
-              )}
-            </div>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }

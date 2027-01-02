@@ -17,8 +17,8 @@ import { usePhone } from "@/lib/view"
 import { Avatar } from "@/tip"
 import { NO_FILES, openInsert, type Person, RowText, SIGNS, TOOLS, useRows } from "@/writing-menu"
 
-/** Your picture beside what you write. */
-export function MyAvatar({ className }: { className?: string }) {
+// Whose text it will be.
+function MyAvatar({ className }: { className?: string }) {
   const { me, picture } = useActions()
   const login = useLogin().me
   return <Avatar login={me} path={picture || (login?.login === me ? login.picture : undefined)} size={24} className={className} />
@@ -341,12 +341,13 @@ export function WritingBox({ repo, label, placeholder, value, onChange, onSend, 
         </p>
       )}
       <Toolbar.Root aria-label="Format" className="flex flex-wrap items-center px-1 pb-1">
+        <MyAvatar className="mr-1 ml-2" />
         {!isPreview && (
           <>
-            {tool("Insert", <PlusIcon />, () => open("tools", "/"), { hint: "insert", className: phone ? undefined : "@min-[37rem]:hidden" })}
-            {!phone && TOOLS.map((t) => tool(t.text, <t.icon />, () => use(t.id), { hint: t.key, className: WIDE_ONLY.includes(t.id) ? "hidden @min-[37rem]:inline-flex" : undefined }))}
-            {SIGNS.map((s) => tool(s.text, <s.icon />, () => open(s.kind, s.sign), { hint: s.key, className: phone ? undefined : "hidden @min-[37rem]:inline-flex" }))}
-            {!phone && tool(NO_FILES, <PaperclipIcon />, () => setHint(NO_FILES), { className: "hidden opacity-50 @min-[37rem]:inline-flex" })}
+            {tool("Insert", <PlusIcon />, () => open("tools", "/"), { hint: "insert", className: phone ? undefined : "@min-[39rem]:hidden" })}
+            {!phone && TOOLS.map((t) => tool(t.text, <t.icon />, () => use(t.id), { hint: t.key, className: WIDE_ONLY.includes(t.id) ? "hidden @min-[39rem]:inline-flex" : undefined }))}
+            {SIGNS.map((s) => tool(s.text, <s.icon />, () => open(s.kind, s.sign), { hint: s.key, className: phone ? undefined : "hidden @min-[39rem]:inline-flex" }))}
+            {!phone && tool(NO_FILES, <PaperclipIcon />, () => setHint(NO_FILES), { className: "hidden opacity-50 @min-[39rem]:inline-flex" })}
           </>
         )}
         <span className="flex-1" />

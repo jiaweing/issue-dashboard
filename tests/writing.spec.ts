@@ -238,6 +238,24 @@ test("text that is not sent is there after a refresh", async ({ page, baseURL })
   expect(tasks).toEqual([])
 })
 
+test("the box lines up with the text and the comments", async ({ page, baseURL }) => {
+  const { panel } = await open(page, baseURL!)
+  const edges = async (at: Locator) => {
+    const { x, width } = (await at.boundingBox())!
+    return [Math.round(x), Math.round(x + width)]
+  }
+  for (const width of [1440, 820, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    const box = panel.locator("[data-reply] [data-writing]")
+    await expect(box.getByRole("toolbar").locator("img, span.rounded-full")).toBeVisible()
+    await expect(async () => {
+      const comment = await edges(panel.locator("article").first())
+      expect(await edges(box)).toEqual(comment)
+      expect((await edges(panel.getByText("The text of it")))[0]).toBe(comment[0])
+    }).toPass()
+  }
+})
+
 test("a new issue from a template", async ({ page, baseURL }) => {
   const { tasks } = await open(page, baseURL!)
   await page.keyboard.press("c")
