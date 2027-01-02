@@ -33,6 +33,10 @@ jobs:
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     env:
       BASE_URL: ${{ inputs.url }}
     steps:
@@ -44,10 +48,10 @@ jobs:
       # Chrome is part of the runner, but not what writes its recordings.
       - if: inputs.url
         run: bunx playwright install ffmpeg
-      - run: bun run test
+      - run: bun run test --shard=${{ matrix.part }}/3
       - if: ${{ failure() || (always() && inputs.url) }}
         uses: actions/upload-artifact@v4
         with:
-          name: recordings
+          name: recordings-${{ matrix.part }}
           path: test-results
           retention-days: 7

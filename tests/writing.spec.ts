@@ -144,9 +144,13 @@ test("buttons, keys, lists and what is pasted", async ({ page, baseURL }) => {
   await page.keyboard.press("ControlOrMeta+a")
   await paste(box, { "text/plain": "https://example.com/a" })
   await expect(box).toHaveValue("[site](https://example.com/a)")
-  await box.fill("")
-  await paste(box, { "text/plain": "a b", "text/html": "<table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table>" })
-  await expect(box).toHaveValue(/\|\s*a\s*\|\s*b\s*\|\n\|\s*--\s*\|\s*--\s*\|\n\|\s*1\s*\|\s*2\s*\|/)
+  // Alone, and as Windows and Excel put it on the clipboard.
+  const table = "<table><tr><th>a</th><th>b|c</th></tr><tr><th>1</th><td>2\n 3</td></tr></table>"
+  for (const html of [table, `<html>\r\n<head><style>td { color: red }</style></head>\r\n<body>\r\n<!--StartFragment-->${table}<!--EndFragment-->\r\n</body>\r\n</html>`]) {
+    await box.fill("Look")
+    await paste(box, { "text/plain": "a b", "text/html": html })
+    await expect(box).toHaveValue("Look\n\n| a | b\\|c |\n| --- | --- |\n| 1 | 2 3 |")
+  }
 })
 
 test("menus for tools, people, issues and emoji", async ({ page, baseURL }) => {

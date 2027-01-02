@@ -1,4 +1,4 @@
-import { subscribe } from "@github/paste-markdown"
+import { subscribe, uninstallTable } from "@github/paste-markdown"
 import { EyeIcon, PaperclipIcon, PencilIcon, PlusIcon } from "lucide-react"
 import { Toolbar } from "radix-ui"
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react"
@@ -10,7 +10,7 @@ import { Html } from "@/html"
 import { ask, useActions } from "@/lib/actions"
 import { type KeyId, keyHint } from "@/lib/keys"
 import { useLogin } from "@/lib/login"
-import { change, edit, enter, indent, type Kind, type Tool, type Trigger, triggerAt } from "@/lib/markdown-tools"
+import { change, edit, enter, indent, type Kind, pastedTable, type Tool, type Trigger, triggerAt } from "@/lib/markdown-tools"
 import { isStroke } from "@/lib/shortcuts"
 import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
@@ -64,7 +64,13 @@ export function WritingBox({ repo, label, placeholder, value, onChange, onSend, 
   const isOpen = !!menu && !phone && !disabled && (rows.length > 0 || loading)
   const active = isOpen && rows.length ? Math.min(menu.at, rows.length - 1) : -1
 
-  useEffect(() => (field.current ? subscribe(field.current).unsubscribe : undefined), [])
+  useEffect(() => {
+    if (!field.current) return
+    const { unsubscribe } = subscribe(field.current)
+    // Its tables bring the HTML around them along, so onTable makes them.
+    uninstallTable(field.current)
+    return unsubscribe
+  }, [])
   useEffect(() => {
     if (!hint) return
     const timer = setTimeout(() => setHint(""), 6_000)
@@ -210,6 +216,14 @@ export function WritingBox({ repo, label, placeholder, value, onChange, onSend, 
       if (next) take(() => change(el, next))
     }
   }
+  function onTable(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const el = e.currentTarget
+    const made = pastedTable(e.clipboardData.getData("text/html"), el.value, el.selectionStart, el.selectionEnd)
+    if (!made) return
+    e.preventDefault()
+    e.stopPropagation()
+    change(el, made)
+  }
   // GitHub has no address where an app may send a file.
   function onFiles(e: ClipboardEvent | DragEvent, data: DataTransfer) {
     if (!data.files.length || data.types.includes("text/plain")) return
@@ -310,6 +324,8 @@ export function WritingBox({ repo, label, placeholder, value, onChange, onSend, 
           if (menu) setMenu({ ...menu, top: getCaretCoordinates(e.currentTarget, menu.from).top - scrollTop })
         }}
         onKeyDown={onFieldKeys}
+        // Before the listeners of paste-markdown.
+        onPasteCapture={onTable}
         onPaste={(e) => onFiles(e, e.clipboardData)}
         onDragOver={(e) => e.dataTransfer.types.includes("Files") && e.preventDefault()}
         onDrop={(e) => onFiles(e, e.dataTransfer)}

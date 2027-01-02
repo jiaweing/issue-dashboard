@@ -102,6 +102,22 @@ const table = (text: string, start: number, end: number) =>
     const first = marked.replaceAll("\n", " ").trim() || "Column 1"
     return { text: `| ${first} | Column 2 |\n| --- | --- |\n|  |  |\n|  |  |`, select: [2, 2 + first.length] }
   })
+
+/** A copied table as Markdown, or null when what was copied is more than one table, or not a table of data. */
+export function pastedTable(html: string, text: string, start: number, end: number): Edit | null {
+  if (!/<table/i.test(html) || fenceAt(text, start)) return null
+  const { body } = new DOMParser().parseFromString(html, "text/html")
+  for (const part of body.querySelectorAll("style, script, title")) part.remove()
+  const found = body.querySelector("table")
+  if (!found) return null
+  const rows = [...found.rows].map((row) => [...row.cells].map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim().replaceAll("|", "\\|")))
+  found.remove()
+  const wide = Math.max(0, ...rows.map((row) => row.length))
+  if (wide < 2 || body.textContent?.trim()) return null
+  const line = (row: string[]) => `| ${Array.from({ length: wide }, (_, i) => row[i] ?? "").join(" | ")} |`
+  const made = [line(rows[0]), line(Array(wide).fill("---")), ...rows.slice(1).map(line)].join("\n")
+  return block(text, start, end, () => ({ text: made, select: [made.length, made.length] }))
+}
 const details = (text: string, start: number, end: number) =>
   block(text, start, end, (marked) => ({ text: `<details>\n<summary>Summary</summary>\n\n${marked}\n\n</details>`, select: [19, 26] }))
 
