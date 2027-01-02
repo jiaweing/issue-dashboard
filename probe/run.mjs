@@ -23,7 +23,8 @@ const page = await browser.newPage();
 page.on('pageerror', (e) => console.log('PAGE rror', e.message.slice(0, 200)));
 await page.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
 await page.goto('http://probe.test/');
-await page.addScriptTag({ path: 'probe/out.js' });
+await page.addScriptTag({ path: 'probe/out.js', type: 'module' });
+await page.waitForFunction(() => window.probe);
 const count = {};
 for (const i of ten) {
   const row = await page.evaluate((body) => {
