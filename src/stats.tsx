@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { ago, type Issue, isPlainClick, pathOf, sameIssue, short, type Target } from "@/lib/issues"
-import { BY, type Choices, CHOICES, dayOf, type GroupSort, hourOf, isoOf, issueOf, length, PERIODS, type Row, type RowSort, type Sort, sorted, type Stats, statsOf, STUCK, weekday } from "@/lib/stats"
+import { BY, type Choices, CHOICES, dayOf, type GroupSort, hourOf, isFound, isoOf, issueOf, length, PERIODS, type Row, type RowSort, type Sort, sorted, type Stats, statsOf, STUCK, weekday } from "@/lib/stats"
 import { cn } from "@/lib/utils"
 import { useWide } from "@/lib/view"
 import { Periods } from "@/stats-filters"
@@ -401,7 +401,7 @@ function Issues({ s, choices, set, q, target, onIssue, minute }: IssuesProps) {
   const [shown, setShown] = useState(MORE)
   const { rows: sort, all: every } = choices
   const list = useMemo(() => {
-    const found = (every ? s.open : s.stuck).filter((r) => `${r.repo} #${r.number} ${r.title} ${r.labels.join(" ")}`.toLowerCase().includes(words(q)))
+    const found = (every ? s.open : s.stuck).filter((r) => isFound(r, q))
     return sorted(found, (r) => (sort.by === "title" ? r.title : sort.by === "comments" ? r.comments : minute - r[sort.by]), sort.down)
   }, [s, every, q, sort, minute])
   return (

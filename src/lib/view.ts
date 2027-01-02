@@ -1,8 +1,8 @@
 import { AlignJustifyIcon, LayoutGridIcon, ListIcon, Rows2Icon } from "lucide-react"
 import { useSyncExternalStore } from "react"
 import { type Issue, keyOf, ownerOf, type Repo, type State, short } from "@/lib/issues"
-import { asks, countRepos, factsOf, type Hidden, peopleOf, type Rule, rulesIn, sift, WHOLE } from "@/lib/rules"
-import { labelTest } from "@/lib/stats"
+import { asks, countRepos, factsOf, type Hidden, needsIssues, peopleOf, type Rule, rulesIn, sift, wantsClosed, WHOLE } from "@/lib/rules"
+import { byClose, labelTest } from "@/lib/stats"
 
 export const SORTS = { open: "Most open", updatedAt: "Latest activity", opened: "Most opened today", closed: "Most closed today", name: "Name", own: "My order" }
 export type RepoSort = keyof typeof SORTS
@@ -130,6 +130,9 @@ export const looksBack = (v: PanelView) => v.sort !== "latest" || filtersOf(v) >
 // The same for a panel with its rules. Leaving something out asks for nothing more.
 export const isDeep = (panel: string, v: PanelView, rules: Rule[]) => panel !== "repos" && panel !== "closed" && (looksBack(v) || asks(rulesIn(rules, panel)))
 
+// A filter of the whole board is on. Then the lists hold every issue that it leaves, and the numbers at the top are about those.
+export const isNarrowed = (view: View, rules: Rule[]) => view.repos.length > 0 || view.kind !== DEFAULTS.kind || view.today || !!view.q.trim() || rulesIn(rules, WHOLE).length > 0
+
 // Shares that add up to 100. A new panel gets the average of the others.
 export function sharesOf({ panels, sizes }: Board) {
   const known = panels.map((p) => sizes[p]).filter((n) => n > 0)
@@ -163,8 +166,9 @@ export type Lists = {
   all: (panel: string) => Issue[]
   // What the rules leave out of a panel.
   hidden: (panel: string) => Hidden<Issue | Repo>
-  // The numbers of the whole board.
-  total: { open: number; opened: number; closed: number }
+  // The numbers of what the filters of the whole board leave. With `isClosed` they leave only closed issues, and "open" counts those.
+  // `isCounted`: one by one, which takes the issues that were quiet for long too.
+  total: { open: number; opened: number; closed: number; isClosed: boolean; isCounted: boolean }
 }
 // `peek` is the panel that shows what its rules hide.
 export type Ruled = { rules: Rule[]; now: number; peek?: string }
@@ -182,25 +186,24 @@ export function listsOf(data: State, view: View, views: PanelViews, { rules, now
   const q = view.q.trim().toLowerCase()
   const midnight = new Date().setHours(0, 0, 0, 0)
   const has = (...parts: string[]) => !q || parts.join(" ").toLowerCase().includes(q)
-  const kept = new Set(
-    data.repos
-      .filter((r) => (!view.hasOpen || r.open) && (!view.today || Date.parse(r.updatedAt) >= midnight))
-      .map((r) => r.name),
-  )
+  const isToday = (r: Repo) => !view.today || Date.parse(r.updatedAt) >= midnight
+  const kept = new Set(data.repos.filter((r) => (!view.hasOpen || r.open) && isToday(r)).map((r) => r.name))
   const match = (i: Issue) => kept.has(i.repo) && has(i.repo, i.title, `#${i.number}`, i.by ?? "", i.comment?.text ?? "", ...(i.labels ?? []).map((l) => l.name))
   const isKind = (i: Issue) => view.kind === "all" || i.what === view.kind || i.state === view.kind
   const inRepos = (i: Issue) => !view.repos.length || view.repos.includes(i.repo)
   const updates = data.updates.filter((i) => match(i) && isKind(i))
-  const closed = data.closed.filter(match)
+  const [whole, own] = [rulesIn(rules, WHOLE), rulesIn(rules, "repos")]
+  const isClosed = view.kind === "closed" || wantsClosed(whole)
   // Also what is not among the latest updates of its repo.
-  const everything = [...new Map([...(data.rest ?? []).filter(match), ...closed, ...updates].filter(isKind).map((i) => [keyOf(i), i])).values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const everything = [...new Map([...[...(data.rest ?? []), ...data.closed].filter(match), ...updates].filter(isKind).map((i) => [keyOf(i), i])).values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const closed = isClosed ? everything.filter((i) => i.state === "CLOSED").sort(byClose) : data.closed.filter(match)
   const viewOf = (panel: string) => views[panel] ?? PLAIN
 
   // A panel of one repo does not follow the repos that are picked.
   const all = (panel: string) => {
     if (panel === "closed") return closed.filter(inRepos)
     const repo = repoOf(panel)
-    const from = looksBack(viewOf(panel)) || asks(rulesIn(rules, panel)) ? everything : updates
+    const from = looksBack(viewOf(panel)) || asks(rulesIn(rules, panel)) || isNarrowed(repo ? { ...view, repos: [] } : view, rules) ? everything : updates
     return from.filter(repo ? (i) => i.repo === repo : inRepos)
   }
   const done = new Map<string, { shown: Issue[]; hidden: Hidden<Issue> }>()
@@ -238,9 +241,12 @@ export function listsOf(data: State, view: View, views: PanelViews, { rules, now
           (sort === "name" ? 0 : sort === "updatedAt" ? b.updatedAt.localeCompare(a.updatedAt) : sort === "own" ? placeOf(a) - placeOf(b) || b.open - a.open : b[sort] - a[sort]) ||
           short(a.name).localeCompare(short(b.name)),
       )
-  const [whole, own] = [rulesIn(rules, WHOLE), rulesIn(rules, "repos")]
-  const board = countRepos(data, whole, now)
-  const { repos: left, out, emptied } = own.length === whole.length ? board : countRepos(data, own, now)
+  // For a repo its own numbers are as good as counting, and better where the lists do not hold every issue.
+  const found = q || view.kind === "opened" || isClosed || (view.kind === "OPEN" && data.rest) ? everything : null
+  const board = countRepos(data, whole, now, found, isClosed)
+  const { repos: left, out, emptied } = own.length === whole.length ? board : countRepos(data, own, now, found, isClosed)
+  const picked = board.repos.filter((r) => isToday(r) && (!view.repos.length || view.repos.includes(r.name)))
+  const sum = (key: "open" | "opened" | "closed") => (view.today || view.repos.length ? picked.reduce((n, r) => n + r[key], 0) : board.total[key])
   // A repo without an open issue left is hidden like any other without one.
   const isEmptied = (r: Repo) => view.hasOpen && emptied.has(r.name)
   const gone = inOrder(data.repos.filter((r) => out.has(r.name) || isEmptied(r)))
@@ -251,6 +257,6 @@ export function listsOf(data: State, view: View, views: PanelViews, { rules, now
     issues,
     all,
     hidden: (panel) => (panel === "repos" ? hiddenRepos : split(panel).hidden),
-    total: board.total,
+    total: { open: sum("open"), opened: sum("opened"), closed: sum("closed"), isClosed, isCounted: !!found || needsIssues(whole) },
   }
 }

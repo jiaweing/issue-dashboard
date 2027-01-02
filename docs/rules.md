@@ -38,4 +38,4 @@ For more than that, open **Rules** on the board. Build it from fields, or type i
 - `none` finds issues without one, such as `label:none`.
 - Quotes keep words together: `label:"good first issue"`.
 
-The stats do not know people or the titles of closed issues, so rules about those do not count there.
+The stats know the people and titles of open issues only, so rules about them do not count for older closed ones.

@@ -40,7 +40,7 @@ function Fresh({ at }: { at: number }) {
   return <span aria-hidden className="pointer-events-none absolute inset-0 -z-10 rounded-[inherit] fresh" style={stay === "0" ? { animation: "none" } : { animationDelay: delay }} />
 }
 
-export const RepoRow = memo(function RepoRow({ repo, fresh, on }: { repo: Repo; fresh: number | undefined; on: boolean; now: number }) {
+export const RepoRow = memo(function RepoRow({ repo, fresh, on, isClosed }: { repo: Repo; fresh: number | undefined; on: boolean; isClosed: boolean; now: number }) {
   return (
     <button
       type="button"
@@ -63,7 +63,7 @@ export const RepoRow = memo(function RepoRow({ repo, fresh, on }: { repo: Repo; 
       </span>
       <span
         className="flex shrink-0 items-center gap-3"
-        data-tip={`${repo.open} open\n${repo.opened} opened today\n${repo.closed} closed today${repo.updatedAt ? `\nLast change ${ago(repo.updatedAt)} ago` : ""}`}
+        data-tip={`${repo.open} ${isClosed ? "closed" : "open"}\n${repo.opened} opened today\n${repo.closed} closed today${repo.updatedAt ? `\nLast change ${ago(repo.updatedAt)} ago` : ""}`}
       >
         {repo.opened > 0 && <Change n={repo.opened} />}
         {repo.closed > 0 && <Change n={repo.closed} closed />}

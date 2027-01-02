@@ -45,15 +45,20 @@ export function loadChoices(): Choices {
 // The text from the server, kept short there. See history.mjs.
 export type Past = {
   labels: string[]
-  repos: { name: string; isPrivate: boolean; open: [number, number, number[], number, number, string][]; closed: [number, number, number[], number, 1?][] }[]
+  people?: string[]
+  repos: { name: string; isPrivate: boolean; open: [number, number, number[], number, number, string, number?, number[]?][]; closed: [number, number, number[], number, (0 | 1)?, string?, number?, number[]?][] }[]
 }
-export type Row = { repo: string; number: number; created: number; closed: number | null; dropped: boolean; updated: number; comments: number; title: string; labels: string[] }
+export type Row = { repo: string; number: number; created: number; closed: number | null; dropped: boolean; updated: number; comments: number; title: string; labels: string[]; by?: string; people?: string[] }
 
-export const rowsOf = (past: Past): Row[] =>
-  past.repos.flatMap(({ name: repo, open, closed }) => [
-    ...open.map(([number, created, labels, updated, comments, title]): Row => ({ repo, number, created, closed: null, dropped: false, updated, comments, title, labels: labels.map((l) => past.labels[l]) })),
-    ...closed.map(([number, created, labels, end, dropped]): Row => ({ repo, number, created, closed: end, dropped: !!dropped, updated: end, comments: 0, title: "", labels: labels.map((l) => past.labels[l]) })),
+// Of a closed issue the title and the people are known while it is recent.
+export function rowsOf(past: Past): Row[] {
+  const names = past.people ?? []
+  const who = (by?: number, people?: number[]) => (by === undefined ? {} : { by: names[by], people: (people ?? []).map((n) => names[n]) })
+  return past.repos.flatMap(({ name: repo, open, closed }) => [
+    ...open.map(([number, created, labels, updated, comments, title, by, people]): Row => ({ repo, number, created, closed: null, dropped: false, updated, comments, title, labels: labels.map((l) => past.labels[l]), ...who(by, people) })),
+    ...closed.map(([number, created, labels, end, dropped, title = "", by, people]): Row => ({ repo, number, created, closed: end, dropped: !!dropped, updated: end, comments: 0, title, labels: labels.map((l) => past.labels[l]), ...who(by, people) })),
   ])
+}
 
 export const isoOf = (minutes: number) => new Date(minutes * 60_000).toISOString()
 export const issueOf = (r: Row, tagOf = (name: string): Tag => ({ name, color: "888888" })): Issue => ({
@@ -61,25 +66,31 @@ export const issueOf = (r: Row, tagOf = (name: string): Tag => ({ name, color: "
   number: r.number,
   title: r.title,
   url: `https://github.com/${r.repo}/issues/${r.number}`,
-  state: "OPEN",
-  what: r.updated === r.created ? "opened" : "updated",
+  state: r.closed === null ? "OPEN" : "CLOSED",
+  what: r.closed !== null ? "closed" : r.updated === r.created ? "opened" : "updated",
   createdAt: isoOf(r.created),
   updatedAt: isoOf(r.updated),
-  closedAt: null,
+  closedAt: r.closed === null ? null : isoOf(r.closed),
+  by: r.by,
+  people: r.people,
   labels: r.labels.map(tagOf),
   comments: r.comments,
 })
 
 // The lists hold the newest issues of each repo. The stats know the other open ones, for a panel that looks further back.
-export function withRest(state: State, rows: Row[] | null): State {
+// With `closes` also the recent closed ones, so that a filter finds everything that was closed today.
+export function withRest(state: State, rows: Row[] | null, closes = false): State {
   if (!rows) return state
   const listed = [...state.updates, ...state.closed]
   const has = new Set(listed.map(keyOf))
   const repos = new Set(state.repos.map((r) => r.name))
   const tags = new Map(listed.flatMap((i) => i.labels ?? []).map((l) => [l.name, l]))
   const tagOf = (name: string) => tags.get(name) ?? { name, color: "888888" }
-  return { ...state, rest: rows.filter((r) => r.closed === null && repos.has(r.repo) && !has.has(keyOf(r))).map((r) => issueOf(r, tagOf)) }
+  const more = rows.filter((r) => (r.closed === null || (closes && r.title)) && repos.has(r.repo) && !has.has(keyOf(r))).map((r) => issueOf(r, tagOf))
+  const late = more.filter((i) => i.state === "CLOSED")
+  return { ...state, rest: more.filter((i) => i.state === "OPEN"), closed: late.length ? [...state.closed, ...late].sort(byClose) : state.closed }
 }
+export const byClose = (a: Issue, b: Issue) => (b.closedAt ?? "").localeCompare(a.closedAt ?? "")
 
 const DAY = 1440
 const kindOf = (label: string) => (label.includes(":") ? label.slice(0, label.indexOf(":")) : "")
@@ -136,6 +147,22 @@ export const barsFor = (period: keyof typeof PERIODS): (keyof typeof BARS)[] => 
 
 const AGES: [number, string][] = [[1, "<1d"], [3, "1-3d"], [7, "3-7d"], [14, "1-2w"], [28, "2-4w"], [91, "1-3mo"], [Infinity, "3mo+"]]
 const SPEEDS: [number, string][] = [[1 / 24, "<1h"], [0.25, "1-6h"], [1, "6-24h"], [3, "1-3d"], [7, "3-7d"], [28, "1-4w"], [Infinity, "4w+"]]
+// What the page is searched for.
+export const isFound = (r: Row, q: string) => `${r.repo} #${r.number} ${r.title} ${r.by ?? ""} ${r.labels.join(" ")}`.toLowerCase().includes(q.trim().toLowerCase())
+// The numbers at the top of the page, for what its filters leave.
+export function totalsOf(rows: Row[], repos: string[], labels: string[], q: string, now: number) {
+  const hasLabels = labelTest(labels)
+  const today = midnight(now)
+  const sum = { open: 0, opened: 0, closed: 0 }
+  for (const r of rows) {
+    if ((repos.length && !repos.includes(r.repo)) || !hasLabels(r.labels) || !isFound(r, q)) continue
+    if (r.closed === null) sum.open++
+    else if (r.closed >= today) sum.closed++
+    if (r.created >= today) sum.opened++
+  }
+  return sum
+}
+
 const binOf = (bins: [number, string][], minutes: number) => bins.findIndex(([days]) => minutes < days * DAY)
 
 export type Group = { key: string; name: string; open: number; opened: number; closed: number; was: number; change: number | null; rate: number | null; median: number | null; stuck: number }

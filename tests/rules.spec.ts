@@ -56,8 +56,8 @@ async function open(page: Page, baseURL: string, { path = "/", width = 1440, sav
   return asked
 }
 
-// The title of the page has the number of the whole board.
-const total = (page: Page, n: number) => expect(page).toHaveTitle(`${n} open issues`)
+// The title of the page has the number of the whole board, and what its rules leave of the six.
+const total = (page: Page, n: number) => expect(page).toHaveTitle(n === 6 ? "6 open issues" : `${n} of 6 open issues`)
 const panel = (page: Page, name: string) => page.locator(`[data-sort-key="${name}"]`)
 const row = (page: Page, key: string, name = "updates") => page.locator(`[data-panel="${name}"] [data-key="${key}"]`)
 const rows = (page: Page, name = "updates") => page.locator(`[data-panel="${name}"] [data-key^="acme/"]`)

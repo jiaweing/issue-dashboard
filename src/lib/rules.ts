@@ -298,7 +298,13 @@ export const hasTime = (rules: Rule[]) => rules.some((r) => readRule(r.text).con
 const byName = (c: Cond) => c.field === "repo" || c.field === "owner"
 // By the name of a repo alone they can't be answered.
 export const needsIssues = (rules: Rule[]) => rules.some((r) => readRule(r.text).conds.some((c) => !byName(c)))
-// The stats know neither people nor the titles of closed issues.
+// What is open is no answer to rules that ask for closed issues.
+export const wantsClosed = (rules: Rule[]) =>
+  rules.some((r) => {
+    const { group } = readRule(r.text)
+    return group.join === "all" && group.of.some((c) => !isGroup(c) && c.field === "state" && c.values.every((v) => (v === "closed") !== c.not))
+  })
+// The stats know the people and titles of what is open, and only of the latest closed issues.
 export const isBeyondStats = (rules: Rule[]) => rules.some((r) => readRule(r.text).conds.some((c) => ["author", "assignee", "person", "title"].includes(c.field)))
 
 // Answers the rules that hide something. None: it stays.
@@ -321,53 +327,56 @@ export function sift<T>(list: T[], rules: Rule[], now: number, facts: (item: T) 
   return { shown, hidden: { list: hidden, rules: all.size } }
 }
 
-type RowLike = { repo: string; labels: string[]; created: number; closed: number | null; updated: number; title: string }
+type RowLike = { repo: string; labels: string[]; created: number; closed: number | null; updated: number; title: string; by?: string; people?: string[] }
 // Times of the stats are minutes.
 export const siftRows = <T extends RowLike>(rows: T[], rules: Rule[], now: number): T[] =>
   rules.length
-    ? sift(rows, rules, now, (r) => ({ repo: r.repo, labels: r.labels, state: r.closed === null ? "OPEN" : "CLOSED", title: r.closed === null ? r.title : undefined, created: r.created * 60_000, updated: r.updated * 60_000 })).shown
+    ? sift(rows, rules, now, (r) => ({ repo: r.repo, labels: r.labels, state: r.closed === null ? "OPEN" : "CLOSED", title: r.title || undefined, author: r.by, assignees: r.people, people: r.by === undefined ? undefined : [r.by, ...(r.people ?? [])], created: r.created * 60_000, updated: r.updated * 60_000 })).shown
     : rows
 
 // The repos with the numbers that the rules leave. `out` are the hidden ones with the rules that hide them, and `emptied` those without an open issue left.
-export function countRepos(state: State, rules: Rule[], now: number) {
+// `found` is what the other filters of the board leave, when only its issues count. With `isClosed` the closed ones are counted in place of the open ones.
+export function countRepos(state: State, rules: Rule[], now: number, found: Issue[] | null = null, isClosed = false) {
   const before = { open: 0, opened: 0, closed: 0 }
   for (const r of state.repos) for (const key of ["open", "opened", "closed"] as const) before[key] += r[key]
   const sum = state.total ?? before
   const out = new Map<string, string[]>()
   const emptied = new Map<string, Set<string>>()
-  if (!rules.length) return { repos: state.repos, total: sum, out, emptied }
+  if (!rules.length && !found) return { repos: state.repos, total: sum, out, emptied }
   const by = hiders(rules, now)
   let repos = state.repos.filter((r) => {
-    const found = by({ repo: r.name })
-    if (found.length) out.set(r.name, found)
-    return !found.length
+    const hidden = by({ repo: r.name })
+    if (hidden.length) out.set(r.name, hidden)
+    return !hidden.length
   })
-  if (needsIssues(rules)) {
+  if (found || needsIssues(rules)) {
     // What is asked for is counted one by one. Otherwise the hidden ones go off the numbers of the repo, which also count what is not listed.
-    const isAsking = rules.some((r) => readRule(r.text).asks && readRule(r.text).conds.some((c) => !byName(c)))
-    const midnight = new Date(now).setHours(0, 0, 0, 0)
+    const isAsking = !!found || rules.some((r) => readRule(r.text).asks && readRule(r.text).conds.some((c) => !byName(c)))
+    const midnight = new Date(now || Date.now()).setHours(0, 0, 0, 0)
     const isToday = (iso: string | null | undefined) => !!iso && Date.parse(iso) >= midnight
     const counts = new Map(repos.map((r) => [r.name, isAsking ? { open: 0, opened: 0, closed: 0 } : { open: r.open, opened: r.opened, closed: r.closed }]))
     const why = new Map<string, Set<string>>()
-    for (const i of new Map([...state.closed, ...(state.rest ?? []), ...state.updates].map((i) => [keyOf(i), i])).values()) {
+    const wanted = isClosed ? "CLOSED" : "OPEN"
+    for (const i of found ?? new Map([...state.closed, ...(state.rest ?? []), ...state.updates].map((i) => [keyOf(i), i])).values()) {
       const count = counts.get(i.repo)
       if (!count) continue
-      const found = by(factsOf(i))
-      if (found.length && i.state === "OPEN") why.set(i.repo, new Set([...(why.get(i.repo) ?? []), ...found]))
-      if (!!found.length === isAsking) continue
+      const hidden = by(factsOf(i))
+      if (hidden.length && i.state === wanted) why.set(i.repo, new Set([...(why.get(i.repo) ?? []), ...hidden]))
+      if (!!hidden.length === isAsking) continue
       const step = isAsking ? 1 : -1
-      if (i.state === "OPEN") count.open += step
+      if (i.state === wanted) count.open += step
       if (isToday(i.createdAt)) count.opened += step
       if (i.state === "CLOSED" && isToday(i.closedAt)) count.closed += step
     }
     repos = repos.map((r) => {
       const c = counts.get(r.name)!
       const next = { ...r, open: Math.max(0, c.open), opened: Math.max(0, c.opened), closed: Math.max(0, c.closed) }
-      if (r.open && !next.open) emptied.set(r.name, why.get(r.name) ?? new Set())
+      // Without a match for a search, no rule is the reason.
+      if (r.open && !next.open && (!found || why.has(r.name))) emptied.set(r.name, why.get(r.name) ?? new Set())
       return next
     })
   }
-  const hasAsked = asks(rules)
+  const hasAsked = !!found || asks(rules)
   const after = (key: "open" | "opened" | "closed") => {
     const left = repos.reduce((n, r) => n + r[key], 0)
     return hasAsked ? left : Math.max(0, sum[key] - before[key] + left)

@@ -5,12 +5,16 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 const HOUR_MS = 3_600_000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
+// Goes up when more is kept of an issue, so that every repo is read again.
+const FORM = 2;
+// Closed issues keep their title and people for as long as they can be from today.
+const RECENT_MS = 48 * HOUR_MS;
 const minutes = (iso) => Math.floor(Date.parse(iso) / 60_000);
 
 const PAGE = `query($id: ID!, $after: String, $since: DateTime) { node(id: $id) { ... on Repository {
   issues(first: 100, after: $after, filterBy: { since: $since }, orderBy: { field: UPDATED_AT, direction: ASC }) {
     pageInfo { hasNextPage endCursor }
-    nodes { number title state stateReason createdAt closedAt updatedAt comments { totalCount } labels(first: 15) { nodes { name } }
+    nodes { number title state stateReason createdAt closedAt updatedAt comments { totalCount } author { login } assignees(first: 10) { nodes { login } } labels(first: 15) { nodes { name } }
       issueType { name } issueFieldValues(first: 5) { nodes { ... on IssueFieldSingleSelectValue { name field { ... on IssueFieldSingleSelect { name } } } } } } } } } }`;
 
 // Type, priority and effort are labels in some repos and fields in others. Here they all become labels, such as `priority:high`.
@@ -44,18 +48,19 @@ export async function openHistory({ gql, file, log }) {
         issues[n.number] = {
           created: n.createdAt, closed: n.state === 'CLOSED' ? n.closedAt : null, updated: n.updatedAt, dropped: n.stateReason === 'NOT_PLANNED',
           comments: n.comments.totalCount, labels: labelsOf(n), title: n.title,
+          by: n.author?.login ?? 'ghost', people: n.assignees.nodes.map((p) => p.login),
         };
         if (!last || n.updatedAt > last) last = n.updatedAt;
       }
       after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
     } while (after);
-    kept[repo.id] = { ...before, name: repo.name, isPrivate: repo.isPrivate, last, issues, read: whole ? Date.now() : before.read };
+    kept[repo.id] = { ...before, name: repo.name, isPrivate: repo.isPrivate, last, issues, form: whole ? FORM : before.form, read: whole ? Date.now() : before.read };
   }
 
   // A moved or deleted issue leaves no trace but the count, so a wrong count reads the repo again.
   function need(repo) {
     const have = kept[repo.id];
-    if (!have || Date.now() - have.read > WEEK_MS) return 'all';
+    if (!have || have.form !== FORM || Date.now() - have.read > WEEK_MS) return 'all';
     if (repo.last && (!have.last || repo.last > have.last)) return 'new';
     const all = Object.values(have.issues);
     const wrong = all.length !== repo.total || all.filter((i) => !i.closed).length !== repo.open;
@@ -64,15 +69,20 @@ export async function openHistory({ gql, file, log }) {
 
   function write() {
     const make = (repos) => {
-      const labels = new Map();
-      const at = (name) => labels.get(name) ?? (labels.set(name, labels.size), labels.size - 1);
+      const [labels, people] = [new Map(), new Map()];
+      const placeIn = (all) => (name) => all.get(name) ?? (all.set(name, all.size), all.size - 1);
+      const [at, who] = [placeIn(labels), placeIn(people)];
+      // Who opened it, and who it is assigned to.
+      const peopleOf = (i) => (i.by ? [who(i.by), i.people.map(who)] : []);
+      const isRecent = (i) => Date.now() - Date.parse(i.closed) < RECENT_MS;
       const rows = repos.map((r) => ({
         name: r.name, isPrivate: r.isPrivate,
-        // Open: number, created, labels, updated, comments, title. Closed: number, created, labels, closed, 1 when not planned.
-        open: Object.entries(r.issues).filter(([, i]) => !i.closed).map(([n, i]) => [Number(n), minutes(i.created), i.labels.map(at), minutes(i.updated), i.comments, i.title]),
-        closed: Object.entries(r.issues).filter(([, i]) => i.closed).map(([n, i]) => [Number(n), minutes(i.created), i.labels.map(at), minutes(i.closed), ...(i.dropped ? [1] : [])]),
+        // Open: number, created, labels, updated, comments, title, people.
+        // Closed: number, created, labels, closed, 1 when not planned, and for the recent ones title, people.
+        open: Object.entries(r.issues).filter(([, i]) => !i.closed).map(([n, i]) => [Number(n), minutes(i.created), i.labels.map(at), minutes(i.updated), i.comments, i.title, ...peopleOf(i)]),
+        closed: Object.entries(r.issues).filter(([, i]) => i.closed).map(([n, i]) => [Number(n), minutes(i.created), i.labels.map(at), minutes(i.closed), ...(isRecent(i) ? [i.dropped ? 1 : 0, i.title, ...peopleOf(i)] : i.dropped ? [1] : [])]),
       }));
-      return JSON.stringify({ labels: [...labels.keys()], repos: rows });
+      return JSON.stringify({ labels: [...labels.keys()], people: [...people.keys()], repos: rows });
     };
     const repos = Object.values(kept).sort((a, b) => a.name.localeCompare(b.name));
     const all = make(repos);

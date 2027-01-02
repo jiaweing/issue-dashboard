@@ -29,12 +29,12 @@ import { usePager } from "@/lib/pager"
 import { fillOrder } from "@/lib/panel-drag"
 import { freshKey, HISTORY_MS, useHistory, useIssues } from "@/lib/source"
 import { changeRules, rulesOf, useRules, useRuleSync } from "@/lib/rule-store"
-import { factOfLabel, isBeyondStats, labelsLeftOut, leftOut, needsIssues, readHash, renameIn, type Rule, rulesIn, siftRows, toggleOut, WHOLE } from "@/lib/rules"
-import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices, withRest } from "@/lib/stats"
+import { countRepos, factOfLabel, isBeyondStats, labelsLeftOut, leftOut, needsIssues, readHash, renameIn, type Rule, rulesIn, siftRows, toggleOut, WHOLE } from "@/lib/rules"
+import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices, totalsOf, withRest } from "@/lib/stats"
 import { listenToKeys } from "@/lib/shortcuts"
 import { usePull } from "@/lib/touch"
 import { cn } from "@/lib/utils"
-import { BOARD, type Board, DEFAULTS, isDeep, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, nameOf, type PanelView, PLAIN, repoOf, savePanelViews, useMedia, usePhone, useWide, type View } from "@/lib/view"
+import { BOARD, type Board, DEFAULTS, isDeep, isNarrowed, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, nameOf, type PanelView, PLAIN, repoOf, savePanelViews, useMedia, usePhone, useWide, type View } from "@/lib/view"
 import { OwnOrder } from "@/own-order"
 import { PanelFilter, UNFILTERED } from "@/panel-filter"
 import { isIn, PanelFind } from "@/panel-find"
@@ -162,13 +162,17 @@ export default function App() {
   const roomy = useMedia("(min-width: 1280px)")
   const install = useInstall()
 
+  const known = useMemo(() => new Set((read?.repos ?? []).map((r) => r.name)), [read])
+  // A saved repo that is not on this board must not hide everything.
+  const repos = useMemo(() => view.repos.filter((n) => known.has(n)), [view.repos, known])
   const pager = usePager(pages, page, go, isPhone)
   const statsOn = onStats || pager.panes.some((p) => p.page === "stats")
-  // A panel that is sorted or filtered by itself also looks at the issues that were quiet for long, and so do the numbers that a rule leaves.
-  const deep = !onStats && (needsIssues(rulesIn(rules, "repos")) || (wide ? layout.panels : pager.panes.map((p) => p.page)).some((p) => isDeep(p, saved[p] ?? PLAIN, rules)))
-  const past = useHistory(h, hasStats && (statsOn || deep), statsOn ? HISTORY_MS.stats : HISTORY_MS.lists)
+  // A panel that is sorted or filtered by itself also looks at the issues that were quiet for long, and so do the numbers that a filter leaves.
+  const narrowed = onStats ? repos.length > 0 || !!view.q.trim() || choices.labels.length > 0 || rulesIn(rules, WHOLE).length > 0 : isNarrowed({ ...view, repos }, rules)
+  const deep = !onStats && (narrowed || needsIssues(rulesIn(rules, "repos")) || (wide ? layout.panels : pager.panes.map((p) => p.page)).some((p) => isDeep(p, saved[p] ?? PLAIN, rules)))
+  const past = useHistory(h, hasStats && (statsOn || deep), statsOn || narrowed ? HISTORY_MS.stats : HISTORY_MS.lists)
   const rest = deep && hasStats ? past.rows : null
-  const state = useMemo(() => read && withEdits(withRest(read, rest), edits), [read, rest, edits])
+  const state = useMemo(() => read && withEdits(withRest(read, rest, narrowed), edits), [read, rest, narrowed, edits])
 
   const set = (change: Partial<View>) => setView((v) => ({ ...v, ...change }))
   const choose = (change: Partial<Choices>) => setChoices((c) => ({ ...c, ...change }))
@@ -238,11 +242,8 @@ export default function App() {
     )
 
   const names = useMemo(() => (state?.repos ?? []).map((r) => r.name).sort((a, b) => short(a).localeCompare(short(b))), [state])
-  const known = useMemo(() => new Set(names), [names])
   const owners = useMemo(() => new Map((state?.repos ?? []).flatMap((r) => (r.picture ? [[ownerOf(r.name), r.picture] as const] : []))), [state])
   const counts = useMemo(() => new Map((state?.repos ?? []).map((r) => [r.name, r.open])), [state])
-  // A saved repo that is not on this board must not hide everything.
-  const repos = useMemo(() => view.repos.filter((n) => known.has(n)), [view.repos, known])
   const views = useMemo(() => knownViews(saved, known), [saved, known])
   // Rules with an age look at the clock every five minutes.
   const clock = rules.length ? Math.floor(Date.now() / 300_000) * 300_000 : 0
@@ -282,11 +283,16 @@ export default function App() {
   const panels = state ? layout.panels.filter((p) => !repoOf(p) || known.has(repoOf(p)!)) : layout.panels
   const shownPanels = panels.length ? panels : BOARD.panels
 
-  const sum = (key: "open" | "opened" | "closed") => lists?.total[key] ?? 0
-  const total = sum("open")
-  useEffect(() => {
-    document.title = target ? `${short(target.repo)} #${target.number}` : state ? `${total} open issues` : "Issues"
-  }, [state, total, target])
+  // The numbers at the top: of everything, or of what the filters of the whole board leave.
+  const day = new Date().toDateString()
+  const statTotal = useMemo(() => (onStats && narrowed && statRows ? totalsOf(statRows, repos, choices.labels, view.q, Math.floor(Date.now() / 60_000)) : null), [onStats, narrowed, statRows, repos, choices.labels, view.q, day])
+  const isCounting = narrowed && (onStats ? !statTotal : hasStats && !!lists?.total.isCounted && !past.rows && !past.failed && h !== "" && !status.bad)
+  const total = isCounting ? null : (statTotal ?? lists?.total ?? null)
+  const isClosed = !onStats && !!lists?.total.isClosed
+  const all = useMemo(() => (state ? countRepos(state, [], 0).total.open : 0), [state])
+  const word = !narrowed ? "open" : isClosed ? "latest closes" : `of ${all} open`
+  const title = target ? `${short(target.repo)} #${target.number}` : total ? `${total.open} ${isClosed ? word : `${word} issues`}` : "Issues"
+  useEffect(() => void (document.title = title), [title])
 
   function issuesOf(panel: string, found: Lists) {
     const all = found.issues(panel)
@@ -366,12 +372,29 @@ export default function App() {
   }
   const pin = (repos: string[]) => setPanels([...new Set([...layout.panels, ...repos.map((n) => `repo:${n}`)])])
 
-  const listFilters = [repos.length > 0, view.kind !== DEFAULTS.kind, !view.hasOpen, view.today].filter(Boolean).length
-  const filters = onStats ? [repos.length > 0, ...FILTERS.map((f) => String(choices[f]) !== String(CHOICES[f]))].filter(Boolean).length : listFilters
-  const resetFilters = () => {
-    if (!onStats) return set({ ...DEFAULTS, layout: view.layout, comments: view.comments })
-    set({ q: "", repos: [] })
-    choose(Object.fromEntries(FILTERS.map((f) => [f, CHOICES[f]])))
+  const whole = rulesIn(rules, WHOLE)
+  // What is not a filter of the board, but not as it comes either.
+  const options = onStats ? FILTERS.filter((f) => f !== "labels" && choices[f] !== CHOICES[f]).length : Number(!view.hasOpen)
+  const filters = [repos.length > 0, ...(onStats ? [choices.labels.length > 0] : [view.kind !== DEFAULTS.kind, view.today])].filter(Boolean).length + options
+  // The rules stay on the list of rules, turned off. With `options` everything is as it comes, and with `panels` in each panel too.
+  function clearFilters(options = false, panels = false) {
+    const [wasView, wasChoices, wasSaved, wasRules] = [view, choices, saved, rulesOf(board)]
+    if (panels) setSaved((all) => Object.fromEntries(Object.entries(all).map(([panel, v]) => [panel, { ...v, ...UNFILTERED }])))
+    if (onStats) {
+      set({ q: "", repos: [] })
+      choose(options ? Object.fromEntries(FILTERS.map((f) => [f, CHOICES[f]])) : { labels: [] })
+    } else set({ q: "", repos: [], kind: DEFAULTS.kind, today: false, ...(options && { hasOpen: true }) })
+    changeRules(board, (all) => all.map((r) => (r.off || !r.in.includes(WHOLE) ? r : r.in.length > 1 ? { ...r, in: r.in.filter((p) => p !== WHOLE) } : { ...r, off: true })))
+    setShown(SHOWN)
+    setPicked([])
+    const undo = () => {
+      const { q, repos, kind, today, hasOpen } = wasView
+      set({ q, repos, kind, today, hasOpen })
+      setChoices(wasChoices)
+      if (panels) setSaved(wasSaved)
+      changeRules(board, () => wasRules)
+    }
+    say("Filters cleared", { undo })
   }
 
   // What the keys are about: the open issue, what is selected or the card with the focus.
@@ -546,7 +569,7 @@ export default function App() {
   const isPicked = new Set(picked)
 
   function list(panel: string, found: Lists) {
-    const repoRow = (r: Repo) => <RepoRow key={r.name} repo={r} fresh={fresh.get(`${r.name} ${r.open}`)} on={repos.includes(r.name)} now={now} />
+    const repoRow = (r: Repo) => <RepoRow key={r.name} repo={r} fresh={fresh.get(`${r.name} ${counts.get(r.name)}`)} on={repos.includes(r.name)} isClosed={isClosed} now={now} />
     if (panel === "repos")
       return reposOf(found).length ? (
         <Rows
@@ -666,7 +689,7 @@ export default function App() {
   const stats = (
     <Suspense fallback={<SkeletonBox width="100%" height={480} radius={12} />}>
       {!wide && ruleBar(WHOLE, lists)}
-      {isBeyondStats(rulesIn(rules, WHOLE)) && <p className="pb-3 text-sm text-pretty text-muted-foreground max-lg:px-2">The stats know no people and not every title, so rules about them do not count here.</p>}
+      {isBeyondStats(rulesIn(rules, WHOLE)) && <p className="pb-3 text-sm text-pretty text-muted-foreground max-lg:px-2">The stats know the people and titles of open issues only, so rules about them do not count for older closed ones.</p>}
       <StatsPage
         rows={statRows}
         why={h === "" ? "The stats are being counted. This takes a few minutes the first time." : past.failed ? "The stats could not be loaded. Trying again." : ""}
@@ -715,21 +738,27 @@ export default function App() {
             )}
 
             <header className="flex items-center gap-x-4">
-              <div className="flex min-w-0 items-baseline gap-3 max-sm:gap-2">
-                <h1 className="flex items-baseline gap-2">
+              {/* A phone has both lines of a filtered number next to it. */}
+              <div className={cn("flex min-w-0 items-baseline gap-3 max-sm:gap-2", narrowed && "max-sm:grid max-sm:grid-cols-[auto_minmax(0,1fr)] max-sm:items-center max-sm:gap-y-0")}>
+                <h1 className={cn("flex items-baseline gap-2", narrowed && "max-sm:contents")}>
                   {start ? (
                     <span className="text-3xl font-semibold tracking-tight">Issues</span>
                   ) : (
                     <>
-                      <span className="text-3xl font-semibold tracking-tight tabular-nums">{state ? total : "–"}</span>
-                      <span className={cn("text-sm", can && "max-sm:sr-only")}>open</span>
+                      <span className={cn("text-3xl font-semibold tracking-tight tabular-nums", narrowed && "max-sm:row-span-2")}>{total ? total.open : "–"}</span>{" "}
+                      <span className={cn("text-sm", narrowed ? "truncate tabular-nums max-sm:text-xs" : can && "max-sm:sr-only")}>{word}</span>
                     </>
                   )}
                 </h1>
-                {state && (
-                  <span className={cn("flex items-baseline gap-1.5", isTime && "max-sm:hidden")} data-tip={`${sum("opened")} opened today\n${sum("closed")} closed today`}>
-                    <Change n={sum("opened")} />
-                    <Change n={sum("closed")} closed />
+                {wide && narrowed && !start && (
+                  <Button variant="ghost" size="icon" className="-mx-1 size-8 self-center text-muted-foreground" aria-label="Clear the filters" data-tip="Clear the filters" onClick={() => clearFilters()}>
+                    <XIcon />
+                  </Button>
+                )}
+                {total && (
+                  <span className={cn("flex items-baseline gap-1.5", isTime && "max-sm:hidden")} data-tip={`${total.opened} opened today\n${total.closed} closed today`}>
+                    <Change n={total.opened} />
+                    <Change n={total.closed} closed />
                     <span className="text-xs text-muted-foreground max-sm:hidden">today</span>
                   </span>
                 )}
@@ -841,8 +870,8 @@ export default function App() {
                     </Button>
                     {searched}
                     <RuleChips rules={rules} place={WHOLE} onRules={editRules} onEdit={(rule) => setOpening({ place: WHOLE, rule })} className="h-9" />
-                    {(filters > 0 || view.q) && (
-                      <Button variant="ghost" className="text-muted-foreground" onClick={resetFilters}>
+                    {options > 0 && (
+                      <Button variant="ghost" className="text-muted-foreground" onClick={() => clearFilters(true)}>
                         Reset
                       </Button>
                     )}
@@ -909,7 +938,7 @@ export default function App() {
                         onOpenChange={setFiltering}
                         className="w-88"
                         action={
-                          <Button variant="ghost" className="h-11" disabled={!filters} onClick={resetFilters}>
+                          <Button variant="ghost" className="h-11" disabled={!filters && !narrowed} onClick={() => clearFilters(true)}>
                             Reset
                           </Button>
                         }
@@ -943,7 +972,7 @@ export default function App() {
                             setOpening({ place: WHOLE })
                           }}
                         >
-                          {rulesIn(rules, WHOLE).length || "None"}
+                          {whole.length || "None"}
                         </More>
                         <div>
                           <p className="text-xs font-medium text-muted-foreground">Repos</p>
@@ -951,12 +980,19 @@ export default function App() {
                         </div>
                       </Pop>
                     </div>
-                    {((repos.length > 0 && page !== "repos") || view.q) && (
+                    {(narrowed || view.q) && (
                       <div className="mx-auto flex max-w-xl flex-wrap gap-2">
                         {searched}
                         {repos.length > 0 && page !== "repos" && (
                           <Button variant="ghost" className={CHIP} aria-label="Show all repos" onClick={() => pickRepos([])}>
                             <span className="truncate">{repos.length === 1 ? short(repos[0]) : `${repos.length} repos`}</span>
+                            <XIcon />
+                          </Button>
+                        )}
+                        {/* The cross of the only filter does the same. */}
+                        {filters - options + whole.length + Number(!!view.q) > (view.q || (repos.length > 0 && page !== "repos") ? 1 : 0) && (
+                          <Button variant="ghost" className={CHIP} aria-label="Clear the filters" onClick={() => clearFilters()}>
+                            Clear filters
                             <XIcon />
                           </Button>
                         )}
@@ -1078,10 +1114,7 @@ export default function App() {
               }}
               onPanel={togglePanel}
               onResetPanels={() => setLayout(BOARD)}
-              onResetFilters={() => {
-                resetFilters()
-                if (!onStats) setSaved((all) => Object.fromEntries(Object.entries(all).map(([panel, v]) => [panel, { ...v, ...UNFILTERED }])))
-              }}
+              onResetFilters={() => clearFilters(true, !onStats)}
               onBoards={() => setSettings({ open: true, accounts: true })}
               other={hasStats ? (onStats ? "Lists" : "Stats") : null}
               onOther={() => pager.to(onStats ? "repos" : "stats")}
