@@ -44,6 +44,7 @@ const clean = (html: string) =>
 const known = new Map<string, { detail: Detail; at: string | undefined; turn: number; loaded: number }>()
 // The links to private pictures stop working after five minutes.
 const KEEP_MS = 4 * 60_000
+const AGAIN_MS = 15_000
 
 // The board on screen: it decides where an issue is read from.
 export const BoardName = createContext("")
@@ -72,19 +73,29 @@ export function useDetail(target: Target | null, at: string | undefined) {
     const have = known.get(key)
     if (!target || (have && have.at === at && have.turn === turn && Date.now() - have.loaded < KEEP_MS)) return
     const stop = new AbortController()
+    let timer = 0
     readDetail(target, at ? { at } : {}, board, stop.signal).then(
       (next) => {
         known.set(key, { detail: join(known.get(key)?.detail, next), at, turn, loaded: Date.now() })
         render((n) => n + 1)
       },
       (e) => {
-        if (!stop.signal.aborted) setFailed(e.name === "Error" ? e.message : "The issue could not be loaded.")
+        if (stop.signal.aborted) return
+        setFailed(e.name === "Error" ? e.message : "The issue could not be loaded.")
+        // An older text stays on screen without a button to try again.
+        if (known.has(key)) timer = window.setTimeout(() => setTries((n) => n + 1), AGAIN_MS)
       },
     )
-    return () => stop.abort()
+    return () => {
+      stop.abort()
+      clearTimeout(timer)
+    }
   }, [key, at, turn, tries, board])
 
-  const detail = known.get(key)?.detail ?? null
+  const have = known.get(key)
+  const detail = have?.detail ?? null
+  // The list may know more than a text that was read before the last change.
+  const isOld = !!have && (have.at !== at || have.turn !== turn)
   async function more() {
     if (!target || !detail?.before) return
     setLoadingMore(true)
@@ -97,7 +108,7 @@ export function useDetail(target: Target | null, at: string | undefined) {
     }
     setLoadingMore(false)
   }
-  return { detail, failed: detail ? null : failed, retry: () => setTries((n) => n + 1), more, loadingMore }
+  return { detail, isOld, failed: detail ? null : failed, retry: () => setTries((n) => n + 1), more, loadingMore }
 }
 
 export const Html = memo(function Html({ html, repos, onOpen }: { html: string; repos: Set<string>; onOpen: (t: Target) => void }) {
@@ -207,7 +218,7 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   const [last, setLast] = useState<{ target: Target; issue: Issue | undefined } | null>(null)
   if (target && (last?.target !== target || last.issue !== issue)) setLast({ target, issue })
   const shown = target ? { target, issue } : last
-  const { detail, failed, retry, more, loadingMore } = useDetail(target ?? last?.target ?? null, shown?.issue?.updatedAt)
+  const { detail, isOld, failed, retry, more, loadingMore } = useDetail(target ?? last?.target ?? null, shown?.issue?.updatedAt)
 
   useEffect(() => {
     if (!target) return
@@ -238,10 +249,11 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   if (!shown) return null
   const { repo, number } = shown.target
   const change = edits.get(keyOf(shown.target))
-  const title = change?.title ?? detail?.title ?? shown.issue?.title ?? `${short(repo)} #${number}`
-  const state = change?.state ?? detail?.state ?? shown.issue?.state
-  const labels = change?.labels ?? detail?.labels ?? shown.issue?.labels
-  const people = change?.people ?? detail?.people ?? shown.issue?.people ?? []
+  const [first, second] = isOld ? [shown.issue, detail] : [detail, shown.issue]
+  const title = change?.title ?? first?.title ?? second?.title ?? `${short(repo)} #${number}`
+  const state = change?.state ?? first?.state ?? second?.state
+  const labels = change?.labels ?? first?.labels ?? second?.labels
+  const people = change?.people ?? first?.people ?? second?.people ?? []
   const url = detail?.url ?? shown.issue?.url ?? `https://github.com/${repo}/issues/${number}`
   const Title = phone ? DrawerTitle : SheetTitle
   // Set when this issue may be changed from here.

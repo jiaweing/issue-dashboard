@@ -22,15 +22,16 @@ export class GitHubError extends Error {
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" })
 let coreLeft = 60
 
-type Ask = { accept?: string; signal?: AbortSignal; query?: string; variables?: unknown }
+type Ask = { accept?: string; cache?: RequestCache; signal?: AbortSignal; query?: string; variables?: unknown }
 // biome-ignore lint/suspicious/noExplicitAny: GitHub's answers are read field by field.
-async function ask(path: string, { accept = "application/vnd.github+json", signal, query, variables }: Ask = {}): Promise<any> {
+async function ask(path: string, { accept = "application/vnd.github+json", cache, signal, query, variables }: Ask = {}): Promise<any> {
   const token = readToken()
   const limit = AbortSignal.timeout(20_000)
   let res: Response
   try {
     res = await fetch(API + path, {
       method: query ? "POST" : "GET",
+      cache,
       headers: { accept, ...(token && { authorization: `Bearer ${token}` }) },
       body: query && JSON.stringify({ query, variables }),
       signal: signal ? AbortSignal.any([signal, limit]) : limit,
@@ -294,7 +295,8 @@ const PAGE = 30
 
 // One issue with its newest comments, or with the older page that `before` names.
 export async function readIssue({ repo, number }: Target, before: string | undefined, signal?: AbortSignal): Promise<Detail> {
-  const full = { accept: "application/vnd.github.full+json", signal }
+  // The browser would keep an answer for a minute, and a change from here would not show.
+  const full: Ask = { accept: "application/vnd.github.full+json", cache: "no-cache", signal }
   const path = `/repos/${repo}/issues/${number}`
   const readPage = async (page: number): Promise<Detail["comments"]> =>
     (await ask(`${path}/comments?per_page=${PAGE}&page=${page}`, full)).map((c: { node_id: string; user: Author; created_at: string; html_url: string; body_html?: string }) => ({
