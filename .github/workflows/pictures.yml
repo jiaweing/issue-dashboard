@@ -9,10 +9,13 @@ on:
       only:
         description: What to make
         type: choice
-        options: [all, banner, screens]
+        options: [all, banner, screens, readme]
       issue:
         description: Public issue on the screenshots
         default: /jiaweing/ground/7
+      repos:
+        description: Repos whose README to look at, for readme
+        default: jiaweing/issue-dashboard
 permissions:
   contents: read
 jobs:
@@ -24,7 +27,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --ignore-scripts
-      - run: node docs/pictures/make.mjs pictures
+      - if: inputs.only == 'readme'
+        run: node docs/pictures/readme.mjs pictures $env:REPOS.Split(' ')
+        env:
+          REPOS: ${{ inputs.repos }}
+      - if: inputs.only != 'readme'
+        run: node docs/pictures/make.mjs pictures
         env:
           NAME: ${{ inputs.name }}
           ONLY: ${{ inputs.only }}
