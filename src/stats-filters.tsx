@@ -1,0 +1,93 @@
+import { ChartColumnIcon, TableIcon, TagIcon } from "lucide-react"
+import { Picker } from "@/board"
+import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { BARS, barsFor, type Choices, CLOSES, PERIODS, STUCK, STUCK_BY } from "@/lib/stats"
+import { cn } from "@/lib/utils"
+import { Pick } from "@/parts"
+
+// The filters of the stats page. They sit above it, so they must not bring the charts along.
+type Props = { choices: Choices; set: (change: Partial<Choices>) => void }
+
+const periods = Object.entries(PERIODS) as [Choices["period"], string][]
+
+export function Periods({ choices, set, small }: Props & { small?: boolean }) {
+  if (small)
+    return (
+      <Select value={choices.period} onValueChange={(period) => set({ period: period as Choices["period"] })}>
+        <SelectTrigger aria-label="Period">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {periods.map(([id, text]) => (
+            <SelectItem key={id} value={id}>
+              {text}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    )
+  return (
+    <ToggleGroup type="single" aria-label="Period" className="max-md:h-11 max-md:w-full" value={choices.period} onValueChange={(period) => period && set({ period: period as Choices["period"] })}>
+      {periods.map(([id, text]) => (
+        <ToggleGroupItem key={id} value={id} className="max-md:min-w-0 max-md:flex-1 max-md:px-0 max-md:text-xs">
+          {text}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  )
+}
+
+const kindOf = (label: string) => label.slice(0, Math.max(0, label.indexOf(":")))
+// `type:` stands for issues without a type.
+const textOf = (label: string) => label.slice(label.indexOf(":") + 1) || `No ${kindOf(label)}`
+
+export function Labels({ choices, set, labels, className }: Props & { labels: string[]; className?: string }) {
+  return <Picker what="label" names={[...new Set([...labels, ...choices.labels])]} picked={choices.labels} onChange={(labels) => set({ labels })} textOf={textOf} noteOf={kindOf} className={className} />
+}
+
+export function LabelsButton(props: Props & { labels: string[] }) {
+  const { labels } = props.choices
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="secondary" className="max-w-52 min-w-0 font-normal" aria-label="Filter by label">
+          <TagIcon />
+          <span className="truncate">{labels.length === 0 ? "All labels" : labels.length === 1 ? textOf(labels[0]) : `${labels.length} labels`}</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 p-1 pt-2">
+        <Labels {...props} />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function StatsOptions({ choices, set }: Props) {
+  const bars = barsFor(choices.period)
+  return (
+    <>
+      <Pick title="Stuck after" options={STUCK} value={choices.stuck} onPick={(stuck) => set({ stuck })} />
+      <Pick title="Stuck means" options={STUCK_BY} value={choices.stuckBy} onPick={(stuckBy) => set({ stuckBy })} />
+      <Pick title="Closes" options={CLOSES} value={choices.closes} onPick={(closes) => set({ closes })} />
+      {bars.length > 0 && (
+        <Pick title="Bars" options={Object.fromEntries(bars.map((b) => [b, BARS[b]])) as typeof BARS} value={bars.includes(choices.bars) ? choices.bars : bars[0]} onPick={(bars) => set({ bars })} />
+      )}
+    </>
+  )
+}
+
+export function ChartsOrTables({ choices, set, className }: Props & { className?: string }) {
+  return (
+    <ToggleGroup type="single" aria-label="Show as" className={cn("max-md:h-11", className)} value={choices.tables ? "tables" : "charts"} onValueChange={(as) => as && set({ tables: as === "tables" })}>
+      <ToggleGroupItem value="charts" aria-label="Charts" data-tip="Charts">
+        <ChartColumnIcon />
+      </ToggleGroupItem>
+      <ToggleGroupItem value="tables" aria-label="Tables" data-tip="Tables">
+        <TableIcon />
+      </ToggleGroupItem>
+    </ToggleGroup>
+  )
+}

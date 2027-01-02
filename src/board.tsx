@@ -442,8 +442,17 @@ export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, on
   )
 }
 
-// The repo filter, in the popover on wide screens and in the filter drawer on phones.
-export function RepoPicker({ names, picked, onChange, className }: { names: string[]; picked: string[]; onChange: (names: string[]) => void; className?: string }) {
+type PickerProps = {
+  names: string[]
+  picked: string[]
+  onChange: (names: string[]) => void
+  what?: string
+  textOf?: (name: string) => string
+  noteOf?: (name: string) => string
+  className?: string
+}
+// A filter for repos or labels, in the popover on wide screens and in the filter drawer on phones.
+export function Picker({ names, picked, onChange, what = "repo", textOf = short, noteOf = (n) => n.split("/")[0], className }: PickerProps) {
   const [q, setQ] = useState("")
   const shift = useRef(false)
   const anchor = useRef("")
@@ -468,9 +477,9 @@ export function RepoPicker({ names, picked, onChange, className }: { names: stri
         all()
       }}
     >
-      <CommandInput placeholder="Search repos" aria-label="Search repos" value={q} onValueChange={setQ} />
+      <CommandInput placeholder={`Search ${what}s`} aria-label={`Search ${what}s`} value={q} onValueChange={setQ} />
       <CommandList className="max-md:max-h-none max-md:overflow-visible">
-        <CommandEmpty>No repo has this name.</CommandEmpty>
+        <CommandEmpty>No {what} has this name.</CommandEmpty>
         {shown.length > 0 && (
           <CommandGroup>
             <CommandItem value=" all" onSelect={all} data-tip="Select all" data-keys={`${MOD} A`} className="max-md:min-h-11">
@@ -490,8 +499,8 @@ export function RepoPicker({ names, picked, onChange, className }: { names: stri
                 }}
               >
                 <Checkbox tabIndex={-1} aria-hidden checked={picked.includes(n)} className="pointer-events-none" />
-                <span className="min-w-0 truncate">{short(n)}</span>
-                <span className="ml-auto max-w-24 shrink-0 truncate text-xs text-muted-foreground">{n.split("/")[0]}</span>
+                <span className="min-w-0 truncate">{textOf(n)}</span>
+                <span className="ml-auto max-w-24 shrink-0 truncate text-xs text-muted-foreground">{noteOf(n)}</span>
               </CommandItem>
             ))}
           </CommandGroup>

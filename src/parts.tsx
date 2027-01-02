@@ -1,4 +1,4 @@
-import { CheckIcon, SettingsIcon, SmartphoneIcon, UsersIcon } from "lucide-react"
+import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, SettingsIcon, SmartphoneIcon, UsersIcon } from "lucide-react"
 import { QRCodeSVG } from "qrcode.react"
 import { type FormEvent, type ReactNode, useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -13,16 +13,25 @@ import { type Settings, setSettings, SPEEDS, STAYS, THEMES, TINT_COLORS, TINTS, 
 import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
 
-type PopProps = { title: string; trigger: ReactNode; action?: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; align?: "start" | "end"; className?: string; children: ReactNode }
+type PopProps = { title: string; trigger: ReactNode; action?: ReactNode; onBack?: () => void; open?: boolean; onOpenChange?: (open: boolean) => void; align?: "start" | "end"; className?: string; children: ReactNode }
 
 // A popover with a mouse, a drawer on phones.
-export function Pop({ title, trigger, action, open, onOpenChange, align = "end", className, children }: PopProps) {
-  return usePhone() ? (
+export function Pop({ title, trigger, action, onBack, open, onOpenChange, align = "end", className, children }: PopProps) {
+  const phone = usePhone()
+  const back = onBack && (
+    <Button variant="ghost" size="icon" className="-ml-2 max-md:size-11" aria-label="Back" onClick={onBack}>
+      <ArrowLeftIcon />
+    </Button>
+  )
+  return phone ? (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerTrigger asChild>{trigger}</DrawerTrigger>
       <DrawerContent aria-describedby={undefined}>
         <DrawerHeader className="min-h-11 flex-row items-center justify-between py-0">
-          <DrawerTitle>{title}</DrawerTitle>
+          <div className="flex items-center gap-1">
+            {back}
+            <DrawerTitle>{title}</DrawerTitle>
+          </div>
           {action}
         </DrawerHeader>
         <DrawerBody className="space-y-5 px-4 pb-8">{children}</DrawerBody>
@@ -32,6 +41,12 @@ export function Pop({ title, trigger, action, open, onOpenChange, align = "end",
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent aria-label={title} align={align} collisionPadding={8} className={cn("max-h-(--radix-popover-content-available-height) space-y-4 overflow-y-auto", className)}>
+        {back && (
+          <div className="flex items-center gap-1 text-sm font-medium">
+            {back}
+            {title}
+          </div>
+        )}
         {children}
       </PopoverContent>
     </Popover>
@@ -76,49 +91,87 @@ export function Pick<T extends string>({ title, options, value, onPick }: PickPr
 
 const icon = "max-md:size-11"
 
-export function SettingsMenu({ install }: { install: (() => void) | null }) {
+type SettingsProps = {
+  install: (() => void) | null
+  board: string
+  hasFeed: boolean
+  // The accounts are a page of their own inside the settings.
+  at: { open: boolean; accounts: boolean }
+  onAt: (at: { open: boolean; accounts: boolean }) => void
+  onBoard: (board: string) => void
+}
+
+export function SettingsMenu({ install, board, hasFeed, at, onAt, onBoard }: SettingsProps) {
   const settings = useSettings()
+  const go = (next: string) => {
+    onAt({ ...at, open: false })
+    onBoard(next)
+  }
   return (
     <Pop
-      title="Settings"
+      title={at.accounts ? "Accounts" : "Settings"}
       className="w-88"
+      onBack={at.accounts ? () => onAt({ open: true, accounts: false }) : undefined}
+      open={at.open}
+      onOpenChange={(open) => onAt({ open, accounts: !open && at.accounts })}
       trigger={
         <Button variant="secondary" size="icon" className={icon} aria-label="Settings" data-tip="Settings">
           <SettingsIcon />
         </Button>
       }
     >
-      <Pick title="Theme" options={THEMES} value={settings.theme} onPick={(theme) => setSettings({ theme })} />
-      <div className="flex items-center justify-between gap-3 text-sm max-md:flex-col max-md:items-stretch max-md:gap-1">
-        <span className="max-md:text-xs max-md:font-medium max-md:text-muted-foreground">New update color</span>
-        <div role="radiogroup" aria-label="New update color" className="-mx-1 flex max-md:justify-between">
-          {(Object.keys(TINTS) as Settings["tint"][]).map((id) => (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={settings.tint === id}
-              aria-label={TINTS[id]}
-              data-tip={TINTS[id]}
-              onClick={() => setSettings({ tint: id })}
-              className="flex size-7 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-11"
-            >
-              <span
-                className={cn("flex size-5 items-center justify-center rounded-full max-md:size-8", id === "off" ? "bg-muted text-muted-foreground" : "text-white", settings.tint === id && "ring-2 ring-foreground ring-offset-2 ring-offset-popover max-md:ring-offset-background dark:max-md:ring-offset-popover")}
-                style={id === "off" ? undefined : { backgroundColor: TINT_COLORS[id] }}
-              >
-                {id === "off" && <span className="h-0.5 w-2.5 -rotate-45 rounded-full bg-current" />}
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
-      {settings.tint !== "off" && <Pick title="Color stays" options={STAYS} value={settings.stay} onPick={(stay) => setSettings({ stay })} />}
-      <Pick title="Refresh" options={SPEEDS} value={settings.speed} onPick={(speed) => setSettings({ speed })} />
-      {install && (
-        <Button variant="secondary" className="w-full max-md:h-11" onClick={install}>
-          Install as app
-        </Button>
+      {at.accounts ? (
+        <>
+          <BoardForm key={board} board={board} onBoard={go} />
+          {board && hasFeed && (
+            <Button variant="secondary" className="w-full max-md:h-11" onClick={() => go("")}>
+              Back to the start page
+            </Button>
+          )}
+        </>
+      ) : (
+        <>
+          <Button variant="ghost" className="-mx-2 h-11 w-[calc(100%+1rem)] justify-start px-2 font-normal has-[>svg]:px-2 md:h-9" onClick={() => onAt({ open: true, accounts: true })}>
+            Accounts
+            <span className="ml-auto flex min-w-0 items-center gap-2 text-muted-foreground">
+              {board ? <Faces board={board} /> : <UsersIcon />}
+              {board && <span className="truncate">{board.split("+").join(", ")}</span>}
+            </span>
+            <ChevronRightIcon className="text-muted-foreground" />
+          </Button>
+          <Pick title="Theme" options={THEMES} value={settings.theme} onPick={(theme) => setSettings({ theme })} />
+          <div className="flex items-center justify-between gap-3 text-sm max-md:flex-col max-md:items-stretch max-md:gap-1">
+            <span className="max-md:text-xs max-md:font-medium max-md:text-muted-foreground">New update color</span>
+            <div role="radiogroup" aria-label="New update color" className="-mx-1 flex max-md:justify-between">
+              {(Object.keys(TINTS) as Settings["tint"][]).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={settings.tint === id}
+                  aria-label={TINTS[id]}
+                  data-tip={TINTS[id]}
+                  onClick={() => setSettings({ tint: id })}
+                  className="flex size-7 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:size-11"
+                >
+                  <span
+                    className={cn("flex size-5 items-center justify-center rounded-full max-md:size-8", id === "off" ? "bg-muted text-muted-foreground" : "text-white", settings.tint === id && "ring-2 ring-foreground ring-offset-2 ring-offset-popover max-md:ring-offset-background dark:max-md:ring-offset-popover")}
+                    style={id === "off" ? undefined : { backgroundColor: TINT_COLORS[id] }}
+                  >
+                    {id === "off" && <span className="h-0.5 w-2.5 -rotate-45 rounded-full bg-current" />}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+          {settings.tint !== "off" && <Pick title="Color stays" options={STAYS} value={settings.stay} onPick={(stay) => setSettings({ stay })} />}
+          <Pick title="Refresh" options={SPEEDS} value={settings.speed} onPick={(speed) => setSettings({ speed })} />
+          {install && (
+            <Button variant="secondary" className="w-full max-md:h-11" onClick={install}>
+              Install as app
+            </Button>
+          )}
+        </>
       )}
     </Pop>
   )
@@ -205,35 +258,6 @@ function Faces({ board }: { board: string }) {
         <img key={name} src={`https://github.com/${name}.png?size=40`} alt="" loading="lazy" className="size-5 rounded-full bg-foreground/10" />
       ))}
     </span>
-  )
-}
-
-type BoardsProps = { board: string; hasFeed: boolean; open: boolean; onOpenChange: (open: boolean) => void; onBoard: (board: string) => void }
-export function Boards({ board, hasFeed, open, onOpenChange, onBoard }: BoardsProps) {
-  const go = (next: string) => {
-    onOpenChange(false)
-    onBoard(next)
-  }
-  return (
-    <Pop
-      title="Accounts"
-      className="w-80"
-      open={open}
-      onOpenChange={onOpenChange}
-      trigger={
-        <Button variant="secondary" className="min-w-0 max-md:h-11 max-md:min-w-11 max-md:px-3" aria-label={board ? `Accounts: ${board.split("+").join(", ")}` : "Accounts"}>
-          {board ? <Faces board={board} /> : <UsersIcon />}
-          <span className="max-w-40 truncate max-md:hidden">{board ? board.split("+").join(", ") : "Accounts"}</span>
-        </Button>
-      }
-    >
-      <BoardForm board={board} onBoard={go} />
-      {board && hasFeed && (
-        <Button variant="secondary" className="w-full max-md:h-11" onClick={() => go("")}>
-          Back to the start page
-        </Button>
-      )}
-    </Pop>
   )
 }
 

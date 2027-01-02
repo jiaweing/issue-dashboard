@@ -3,4 +3,5 @@ dist
 .wrangler
 *.log
 repos.json
+history.json
 .env

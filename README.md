@@ -19,20 +19,20 @@ Every open issue, update and close across all your GitHub repos on one live page
 - The latest comment shows under each issue, and in full when you point at it.
 - Click repos to filter, with Ctrl and Shift for several. Open any repo as its own panel.
 - Move, resize and close panels. List, cards, grid or compact.
+- Stats of every issue: opened and closed, closing rate against the period before, what is stuck, how old it is and how long closing takes. Filter by repo, label and period, sort every column, see charts or tables.
 - Light, dark and full black.
 - Installs as an app and opens offline. On phones, drawers pull up to full height, lists swipe and rows have a hold menu.
 
 | Key | |
 | --- | --- |
-| `Ctrl K` | Find issues, repos and commands |
-| `/` | Search |
+| `Ctrl K` or `/` | Find issues, repos and commands |
 | `J` `K` | Next and previous issue |
 | `Ctrl A` | Select all |
 | `Esc` | Close or clear |
 
 ## Private repos
 
-Add a [read-only token](https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=read&pull_requests=read&metadata=read) under the account button. It stays in your browser and goes only to GitHub.
+Add a [read-only token](https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=read&pull_requests=read&metadata=read) in the settings under Accounts. It stays in your browser and goes only to GitHub.
 
 Without a token GitHub allows 10 searches a minute for each visitor, so the page looks every 30 seconds. With one it looks every 10.
 

@@ -26,6 +26,13 @@
   --ring: oklch(0.708 0 0);
   --open: oklch(0.52 0.14 149);
   --closed: oklch(0.53 0.2 293);
+  /* Colours of the charts, checked against the card behind them, also for colour blind eyes. */
+  --chart-card: oklch(0.985 0 0);
+  --chart-open: #008a17;
+  --chart-closed: #6a4ce2;
+  --chart-blue: #257de0;
+  --chart-orange: #f47230;
+  --chart-before: oklch(0.7 0 0);
 }
 
 .dark {
@@ -50,6 +57,12 @@
   --ring: oklch(0.556 0 0);
   --open: oklch(0.72 0.17 149);
   --closed: oklch(0.72 0.15 293);
+  --chart-card: var(--card);
+  --chart-open: #0aac23;
+  --chart-closed: #9887ef;
+  --chart-blue: #338ced;
+  --chart-orange: #e76624;
+  --chart-before: oklch(0.55 0 0);
 }
 
 .black {
@@ -87,6 +100,7 @@
   --color-ring: var(--ring);
   --color-open: var(--open);
   --color-closed: var(--closed);
+  --color-chart-card: var(--chart-card);
 
   @keyframes fresh {
     from,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { ago, type Answer, type Detail, type Issue, type State, type Target } from "@/lib/issues"
 import { GitHubError, readAccounts, readIssue, readToken } from "@/lib/github"
 import { useSettings } from "@/lib/settings"
+import { type Row, rowsOf } from "@/lib/stats"
 
 // A board is the site's own feed (""), or GitHub names joined by "+", which the browser reads by itself.
 const LAST = "issues-last"
@@ -201,7 +202,37 @@ export function useIssues(board: string) {
                   ? { text: "Updating", bad: false }
                   : { text: answer.at ? `${ago(answer.at)} ago` : "No data yet", bad: true }
                 : { text: "Live", bad: false }
-  return { state: last?.state ?? null, fresh, clearFresh, status, error: answer?.error ?? null, phone: answer?.phone, hasFeed, refresh }
+  return { state: last?.state ?? null, fresh, clearFresh, status, error: answer?.error ?? null, phone: answer?.phone, h: answer ? (answer.h ?? "") : undefined, hasFeed, refresh }
+}
+
+const HISTORY_MS = 60_000
+let past: { h: string; rows: Row[] } | null = null
+let readAt = 0
+
+// Every issue of the feed, for the stats. Half a megabyte, so it is read only while they are on screen, at most once a minute.
+export function useHistory(h: string | undefined, on: boolean) {
+  const [rows, setRows] = useState(past?.rows ?? null)
+  const [tries, setTries] = useState(0)
+  useEffect(() => {
+    if (!h || !on || past?.h === h) return
+    const timer = setTimeout(
+      async () => {
+        readAt = Date.now()
+        try {
+          const res = await fetch("/api/history", { signal: AbortSignal.timeout(30_000) })
+          if (!res.ok) throw new Error(String(res.status))
+          past = { h, rows: rowsOf(await res.json()) }
+          setRows(past.rows)
+          setTries(0)
+        } catch {
+          setTries((n) => n + 1)
+        }
+      },
+      Math.max(0, readAt + HISTORY_MS - Date.now()),
+    )
+    return () => clearTimeout(timer)
+  }, [h, on, tries])
+  return { rows, failed: tries > 0 }
 }
 
 // The site knows the private repos of its owner. Everything else comes from GitHub.

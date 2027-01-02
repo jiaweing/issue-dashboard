@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrowIcon, BookMarkedIcon, Columns3Icon, FilterIcon, FilterXIcon, HashIcon, ListFilterIcon, MessageSquareIcon, PaintBucketIcon, RotateCcwIcon, SunMoonIcon, UsersIcon } from "lucide-react"
+import { ArrowDownWideNarrowIcon, BookMarkedIcon, ChartColumnIcon, Columns3Icon, FilterIcon, FilterXIcon, HashIcon, ListFilterIcon, MessageSquareIcon, PaintBucketIcon, RotateCcwIcon, SearchIcon, SunMoonIcon, UsersIcon } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -23,6 +23,9 @@ type Props = {
   onResetFilters: () => void
   onBoards: () => void
   onClearFresh: () => void
+  // The page that is not on screen, if there is one.
+  other: "Lists" | "Stats" | null
+  onOther: () => void
 }
 type Action = { id: string; text: string; icon: ReactNode; on?: boolean; run: () => void }
 
@@ -46,7 +49,7 @@ export function CommandMenu({ open, onOpenChange, ...rest }: Props) {
   )
 }
 
-function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels, onResetFilters, onBoards, onClearFresh, close }: Omit<Props, "open" | "onOpenChange"> & { close: () => void }) {
+function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels, onResetFilters, onBoards, onClearFresh, other, onOther, close }: Omit<Props, "open" | "onOpenChange"> & { close: () => void }) {
   const wide = useWide()
   const settings = useSettings()
   const scroll = useDrawerScroll()
@@ -58,6 +61,7 @@ function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels
   }
 
   const actions: Action[] = [
+    ...(other ? [{ id: "other", text: `Go to ${other.toLowerCase()}`, icon: other === "Stats" ? <ChartColumnIcon /> : <Columns3Icon />, run: onOther }] : []),
     ...(Object.keys(LAYOUTS) as View["layout"][]).map((id) => {
       const Icon = LAYOUT_ICONS[id]
       return { id, text: `View as ${LAYOUTS[id].toLowerCase()}`, icon: <Icon />, on: view.layout === id, run: () => set({ layout: id }) }
@@ -106,11 +110,20 @@ function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels
     close()
     action()
   }
+  const filter = words.length > 0 && (
+    <CommandGroup>
+      <CommandItem value="filter" onSelect={run(() => set({ q: q.trim() }))} className="max-md:min-h-11">
+        <SearchIcon />
+        <span className="truncate">Show only “{q.trim()}” on the page</span>
+      </CommandItem>
+    </CommandGroup>
+  )
   return (
     <Command shouldFilter={false} className="bg-transparent">
       <CommandInput placeholder="Search issues, repos and commands" aria-label="Search issues, repos and commands" className="h-12" value={q} onValueChange={setQ} />
       <CommandList onScroll={scroll.onScroll} className={cn(scroll.className, "mt-2 max-h-[min(26rem,60vh)] pb-2 max-md:max-h-none")}>
         <CommandEmpty>Nothing found.</CommandEmpty>
+        {!direct.length && filter}
         {(issues.length > 0 || direct.length > 0) && (
           <CommandGroup heading={words.length ? "Issues" : "Latest updates"}>
             {issues.slice(0, 12).map((i) => (
@@ -130,6 +143,7 @@ function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels
             ))}
           </CommandGroup>
         )}
+        {direct.length > 0 && filter}
         {repos.length > 0 && (
           <CommandGroup heading="Repos">
             {repos.map((r) => (

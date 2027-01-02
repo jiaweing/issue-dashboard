@@ -1,13 +1,11 @@
-import { Columns3Icon, CopyIcon, LinkIcon, ListFilterIcon, LoaderCircleIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react"
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
-import { Skeleton } from "skullet/react"
-import { Change, IssueItem, IssueMenu, keysIn, LIST_LOOK, linesOf, linksOf, RepoMenu, RepoPicker, RepoRow, Rows, toggled, usePicks } from "@/board"
+import { ChartColumnIcon, Columns3Icon, CopyIcon, LinkIcon, ListFilterIcon, LoaderCircleIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react"
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { Skeleton, SkeletonBox } from "skullet/react"
+import { Change, IssueItem, IssueMenu, keysIn, LIST_LOOK, linesOf, linksOf, Picker, RepoMenu, RepoRow, Rows, toggled, usePicks } from "@/board"
 import { CommandMenu } from "@/command-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
-import { Kbd } from "@/components/ui/kbd"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -17,26 +15,34 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { BoardName, IssuePanel } from "@/issue-panel"
 import { useInstall } from "@/lib/install"
 import { type Issue, keyOf, pathOf, sameIssue, short, type State, type Target } from "@/lib/issues"
-import { freshKey, useIssues } from "@/lib/source"
 import { usePager } from "@/lib/pager"
+import { freshKey, useHistory, useIssues } from "@/lib/source"
+import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices } from "@/lib/stats"
 import { usePull } from "@/lib/touch"
 import { cn } from "@/lib/utils"
-import { BOARD, type Board, DEFAULTS, issuesOf, KINDS, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadView, MOD, repoOf, SORTS, titleOf, usePhone, useWide, type View } from "@/lib/view"
+import { BOARD, type Board, DEFAULTS, issuesOf, KINDS, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadView, MOD, repoOf, SORTS, titleOf, useMedia, usePhone, useWide, type View } from "@/lib/view"
 import { Panels } from "@/panels"
-import { BoardForm, Boards, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
+import { BoardForm, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
 import { Peek } from "@/peek"
 import { Pictures } from "@/pictures"
+import { ChartsOrTables, Labels, LabelsButton, Periods, StatsOptions } from "@/stats-filters"
 import { Tips } from "@/tip"
 
+const readStats = () => import("@/stats")
+const StatsPage = lazy(readStats)
+
 const SHOWN = 80
-const PAGES = { repos: "", updates: "/updates", closed: "/closed" }
+const PAGES = { repos: "", updates: "/updates", closed: "/closed", stats: "/stats" }
 type Page = keyof typeof PAGES
-const pages = Object.keys(PAGES) as Page[]
+const ALL = Object.keys(PAGES) as Page[]
+// The numbers of every issue come from the site's own feed.
+const WITHOUT_STATS = ALL.filter((p) => p !== "stats")
 // `from` is the panel behind the open issue. Its rows are the previous and the next issue.
 type Route = { board: string; page: Page; target: Target | null; from: string }
 
 const START = "issues-board"
 const startBoard = () => localStorage.getItem(START) ?? import.meta.env.VITE_ACCOUNTS ?? ""
+const listOf = (page: Page) => (page === "closed" || page === "stats" ? page : "updates")
 const pathFor = (board: string, page: Page) => (board ? `/${board}` : "") + PAGES[page] || "/"
 // Some hosts write a + as %2B.
 const addressNow = () => location.pathname.replace(/%2B/gi, "+")
@@ -44,14 +50,14 @@ const addressNow = () => location.pathname.replace(/%2B/gi, "+")
 // An open issue has its own address. The history entry remembers the list behind it and how far back that is.
 function routeNow(): Route {
   // "/vercel/closed" is a list of an account, "/closed" one of this site.
-  const list = /^\/(?:(?!(?:updates|closed)\/?$)([\w+-]+)\/?)?(updates|closed)?\/?$/.exec(addressNow())
+  const list = /^\/(?:(?!(?:updates|closed|stats)\/?$)([\w+-]+)\/?)?(updates|closed|stats)?\/?$/.exec(addressNow())
   const found = /^\/([\w.-]+\/[\w.-]+)\/(\d+)$/.exec(location.pathname)
   const page: Page = list ? ((list[2] as Page) ?? "repos") : (history.state?.page ?? (found ? "updates" : "repos"))
   return {
     board: list ? (list[1] ?? "") : (history.state?.board ?? startBoard()),
     page,
     target: found && { repo: found[1], number: Number(found[2]) },
-    from: history.state?.from ?? (page === "closed" ? "closed" : "updates"),
+    from: history.state?.from ?? listOf(page),
   }
 }
 function firstRoute(): Route {
@@ -60,7 +66,7 @@ function firstRoute(): Route {
   const route = routeNow()
   const own = startBoard()
   if (addressNow() !== location.pathname) history.replaceState(history.state, "", addressNow())
-  if (!route.board && own && !route.target) {
+  if (!route.board && own && !route.target && route.page !== "stats") {
     history.replaceState(null, "", pathFor(own, route.page))
     return { ...route, board: own }
   }
@@ -84,24 +90,39 @@ const sample: State = {
 const typing = (e: KeyboardEvent) => e.target instanceof Element && !!e.target.closest("input, textarea, select, [contenteditable]")
 
 export default function App() {
-  const [{ board, page, target, from }, setRoute] = useState(firstRoute)
-  const { state, fresh, clearFresh, status, error, phone, hasFeed, refresh } = useIssues(board)
+  const [{ board, page: wanted, target, from }, setRoute] = useState(firstRoute)
+  const { state, fresh, clearFresh, status, error, phone, h, hasFeed, refresh } = useIssues(board)
+  const hasStats = !board && hasFeed
+  const pages = hasStats ? ALL : WITHOUT_STATS
+  const page = pages.includes(wanted) ? wanted : "repos"
+  const onStats = page === "stats"
   const [view, setView] = useState(loadView)
   const [layout, setLayout] = useState<Board>(loadBoard)
   const [shown, setShown] = useState(SHOWN)
   const [picked, setPicked] = useState<string[]>([])
   const [commands, setCommands] = useState(false)
-  const [boards, setBoards] = useState(false)
+  const [settings, setSettings] = useState({ open: false, accounts: false })
+  const [choices, setChoices] = useState(loadChoices)
+  // The rows of the stats around the open issue, as they were when it was opened.
+  const [listed, setListed] = useState<Issue[]>([])
   const [said, setSaid] = useState("")
-  const search = useRef<HTMLInputElement>(null)
   const closing = useRef(false)
   const isPhone = usePhone()
   const wide = useWide()
+  const roomy = useMedia("(min-width: 1280px)")
   const install = useInstall()
   const set = (change: Partial<View>) => setView((v) => ({ ...v, ...change }))
+  const choose = (change: Partial<Choices>) => setChoices((c) => ({ ...c, ...change }))
 
   useEffect(() => localStorage.setItem("issues-view", JSON.stringify(view)), [view])
   useEffect(() => localStorage.setItem("issues-panels", JSON.stringify(layout)), [layout])
+  useEffect(() => localStorage.setItem("issues-stats", JSON.stringify(choices)), [choices])
+  // The charts are the largest part of the site. They load once the rest stands.
+  useEffect(() => {
+    if (!hasStats) return
+    const timer = setTimeout(() => readStats().catch(() => {}), 2_000)
+    return () => clearTimeout(timer)
+  }, [hasStats])
   useEffect(() => {
     const back = () => {
       closing.current = false
@@ -120,14 +141,15 @@ export default function App() {
 
   function go(next: Page) {
     history.pushState(null, "", pathFor(board, next))
-    setRoute({ board, page: next, target: null, from: next === "closed" ? "closed" : "updates" })
+    setRoute({ board, page: next, target: null, from: listOf(next) })
   }
   function openBoard(next: string) {
     if (next) localStorage.setItem(START, next)
     else localStorage.removeItem(START)
     if (next === board) return void refresh()
-    history.pushState(null, "", pathFor(next, page))
-    setRoute({ board: next, page, target: null, from })
+    const to = onStats ? "repos" : page
+    history.pushState(null, "", pathFor(next, to))
+    setRoute({ board: next, page: to, target: null, from: listOf(to) })
     setShown(SHOWN)
   }
   function openIssue(to: Target, list = from, step = false) {
@@ -160,7 +182,7 @@ export default function App() {
     document.title = target ? `${short(target.repo)} #${target.number}` : state ? `${total} open issues` : "Issues"
   }, [state, total, target])
 
-  const around = target && lists ? issuesOf(from, lists) : []
+  const around = !target ? [] : from === "stats" ? listed : lists ? issuesOf(from, lists) : []
   const at = around.findIndex((i) => sameIssue(i, target))
   const everyIssue = useMemo(() => new Map([...(state?.closed ?? []), ...(state?.updates ?? [])].map((i) => [keyOf(i), i])), [state])
   const pickedIssues = picked.map((k) => everyIssue.get(k)).filter((i) => !!i)
@@ -195,8 +217,13 @@ export default function App() {
   }
   const pin = (repos: string[]) => setPanels([...new Set([...layout.panels, ...repos.map((n) => `repo:${n}`)])])
 
-  const filters = [repos.length > 0, view.kind !== DEFAULTS.kind, view.sort !== DEFAULTS.sort, !view.hasOpen, view.today].filter(Boolean).length
-  const resetFilters = () => set({ ...DEFAULTS, layout: view.layout, comments: view.comments })
+  const listFilters = [repos.length > 0, view.kind !== DEFAULTS.kind, view.sort !== DEFAULTS.sort, !view.hasOpen, view.today].filter(Boolean).length
+  const filters = onStats ? [repos.length > 0, ...FILTERS.map((f) => String(choices[f]) !== String(CHOICES[f]))].filter(Boolean).length : listFilters
+  const resetFilters = () => {
+    if (!onStats) return set({ ...DEFAULTS, layout: view.layout, comments: view.comments })
+    set({ q: "", repos: [] })
+    choose(Object.fromEntries(FILTERS.map((f) => [f, CHOICES[f]])))
+  }
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
@@ -220,7 +247,7 @@ export default function App() {
     if (mod || e.altKey) return
     if (key === "/") {
       e.preventDefault()
-      search.current?.focus()
+      setCommands(true)
     }
     if (key === "escape") {
       if (picked.length) setPicked([])
@@ -234,6 +261,8 @@ export default function App() {
   }, [])
 
   const pager = usePager(pages, page, go, isPhone)
+  const past = useHistory(h, hasStats && (onStats || pager.panes.some((p) => p.page === "stats")))
+  const labels = useMemo(() => labelsIn(past.rows ?? [], repos).map(([label]) => label), [past.rows, repos])
   const { pull, busy } = usePull(refresh, isPhone)
 
   // Changes twice a minute, which brings the times in the rows up to date.
@@ -315,6 +344,33 @@ export default function App() {
       <Toggle text="Latest comment" on={view.comments} disabled={view.layout === "compact"} onChange={(comments) => set({ comments })} />
     </div>
   )
+  const stats = (
+    <Suspense fallback={<SkeletonBox width="100%" height={480} radius={12} />}>
+      <StatsPage
+        rows={past.rows}
+        why={h === "" ? "The stats are being counted. This takes a few minutes the first time." : past.failed ? "The stats could not be loaded. Trying again." : ""}
+        choices={choices}
+        set={choose}
+        repos={repos}
+        onRepos={pickRepos}
+        q={view.q}
+        target={from === "stats" ? target : null}
+        onIssue={(issue, list) => {
+          setListed(list)
+          openIssue(issue, "stats")
+        }}
+        now={now}
+      />
+    </Suspense>
+  )
+  // What the page was searched for. The search itself is in the command menu.
+  const searched = view.q && (
+    <Button variant="secondary" className="max-w-full min-w-0 font-normal max-md:h-11" aria-label={`Clear the search for ${view.q}`} onClick={() => set({ q: "" })}>
+      <SearchIcon />
+      <span className="max-w-40 truncate">{view.q}</span>
+      <XIcon />
+    </Button>
+  )
   const foundIn = (data: State) => (data === state && lists ? lists : listsOf(data, DEFAULTS))
   // The form takes the place of the lists until there is something to show.
   const start = !state && (!hasFeed ? !board : !!error && !!board)
@@ -330,8 +386,8 @@ export default function App() {
           </div>
         )}
 
-        <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          <div className="flex items-baseline gap-3">
+        <header className="flex items-center gap-x-4">
+          <div className="flex min-w-0 items-baseline gap-3 max-sm:gap-2">
             <h1 className="flex items-baseline gap-2">
               {start ? (
                 <span className="text-3xl font-semibold tracking-tight">Issues</span>
@@ -351,59 +407,25 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex min-w-0 items-center gap-2 max-md:order-last max-md:w-full md:max-w-sm md:flex-1">
-            <div className="relative min-w-0 flex-1">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input ref={search} type="search" aria-label="Search repos and issues" placeholder="Search" className="pl-9 max-md:h-11" value={view.q} onChange={(e) => set({ q: e.target.value })} />
-              {!view.q && (
-                <button type="button" aria-label="Commands" data-tip="Commands" onClick={() => setCommands(true)} className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:hidden">
-                  <Kbd className="bg-foreground/10">{MOD} K</Kbd>
-                </button>
-              )}
-            </div>
-            {isPhone && (
-              <Pop
-                title="Filter and view"
-                action={
-                  <Button variant="ghost" className="h-11" disabled={!filters} onClick={() => set({ ...DEFAULTS, q: view.q, layout: view.layout, comments: view.comments })}>
-                    Reset
-                  </Button>
-                }
-                trigger={
-                  <Button variant="secondary" className="h-11">
-                    <SlidersHorizontalIcon />
-                    Filter
-                    {filters > 0 && <Badge className="px-1.5 tabular-nums">{filters}</Badge>}
-                  </Button>
-                }
-              >
-                <Layouts value={view.layout} onPick={(layout) => set({ layout })} className="h-11 w-full [&>*]:flex-1" />
-                {switches}
-                <Pick title="Updates" options={KINDS} value={view.kind} onPick={(kind) => set({ kind })} />
-                <Pick title="Sort repos" options={SORTS} value={view.sort} onPick={(sort) => set({ sort })} />
-                <div>
-                  <p className="text-xs font-medium text-muted-foreground">Repos</p>
-                  <RepoPicker names={names} picked={repos} onChange={pickRepos} className="-mx-3 w-[calc(100%+1.5rem)]" />
-                </div>
-              </Pop>
-            )}
-          </div>
-
-          <div className="ml-auto flex min-w-0 items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <Button
               variant="ghost"
-              className={cn("min-w-0 gap-1.5 px-2 text-xs font-normal max-md:h-11", status.bad && "text-destructive hover:text-destructive")}
+              className={cn("gap-1.5 px-2 text-xs font-normal max-md:h-11", status.bad && "text-destructive hover:text-destructive")}
               data-tip={state?.note ? `Refresh\n${state.note}` : "Refresh"}
               onClick={refresh}
             >
               <span className={cn("size-1.5 shrink-0 rounded-full", status.bad ? "bg-destructive" : status.text === "Live" ? "bg-open" : "bg-muted-foreground")} />
-              <span role="status" className="max-w-48 truncate max-sm:max-w-24">
+              <span role="status" className={cn("max-w-48 truncate", status.text === "Live" ? "max-sm:sr-only" : "max-sm:max-w-20")}>
                 {status.text}
               </span>
             </Button>
-            <Boards key={board} board={board} hasFeed={hasFeed} open={boards} onOpenChange={setBoards} onBoard={openBoard} />
             {phone && <PhoneLink url={phone} />}
-            <SettingsMenu install={install} />
+            {!start && (
+              <Button variant="secondary" size="icon" className="max-md:size-11" aria-label="Search" data-tip="Search" data-keys={`${MOD} K`} onClick={() => setCommands(true)}>
+                <SearchIcon />
+              </Button>
+            )}
+            <SettingsMenu install={install} board={board} hasFeed={hasFeed} at={settings} onAt={setSettings} onBoard={openBoard} />
           </div>
         </header>
 
@@ -418,7 +440,19 @@ export default function App() {
         ) : (
           <>
             {!isPhone && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {wide && hasStats && (
+                  <ToggleGroup type="single" aria-label="Page" className="mr-2" value={onStats ? "stats" : "lists"} onValueChange={(to) => to && pager.to(to === "stats" ? "stats" : "repos")}>
+                    <ToggleGroupItem value="lists">
+                      <Columns3Icon />
+                      Lists
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="stats">
+                      <ChartColumnIcon />
+                      Stats
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                )}
                 <Popover>
                   <PopoverTrigger asChild>
                     <Button variant="secondary" className="max-w-52 min-w-0 font-normal" aria-label="Filter by repo">
@@ -427,23 +461,30 @@ export default function App() {
                     </Button>
                   </PopoverTrigger>
                   <PopoverContent align="start" className="w-80 p-1 pt-2">
-                    <RepoPicker names={names} picked={repos} onChange={pickRepos} />
+                    <Picker names={names} picked={repos} onChange={pickRepos} />
                   </PopoverContent>
                 </Popover>
-                <Select value={view.kind} onValueChange={(kind) => set({ kind: kind as View["kind"] })}>
-                  <SelectTrigger aria-label="Kind of update">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(KINDS).map(([id, text]) => (
-                      <SelectItem key={id} value={id}>
-                        {text}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                {onStats ? (
+                  <>
+                    <LabelsButton choices={choices} set={choose} labels={labels} />
+                    <Periods choices={choices} set={choose} small={!roomy} />
+                  </>
+                ) : (
+                  <Select value={view.kind} onValueChange={(kind) => set({ kind: kind as View["kind"] })}>
+                    <SelectTrigger aria-label="Kind of update">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(KINDS).map(([id, text]) => (
+                        <SelectItem key={id} value={id}>
+                          {text}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
                 <Pop
-                  title="View options"
+                  title={onStats ? "Stats options" : "View options"}
                   align="start"
                   className="w-80"
                   trigger={
@@ -453,16 +494,23 @@ export default function App() {
                     </Button>
                   }
                 >
-                  {switches}
-                  <Pick title="Sort repos" options={SORTS} value={view.sort} onPick={(sort) => set({ sort })} />
+                  {onStats ? (
+                    <StatsOptions choices={choices} set={choose} />
+                  ) : (
+                    <>
+                      {switches}
+                      <Pick title="Sort repos" options={SORTS} value={view.sort} onPick={(sort) => set({ sort })} />
+                    </>
+                  )}
                 </Pop>
+                {searched}
                 {(filters > 0 || view.q) && (
                   <Button variant="ghost" className="text-muted-foreground" onClick={resetFilters}>
                     Reset
                   </Button>
                 )}
                 <div className="ml-auto flex items-center gap-2">
-                  {wide && (
+                  {wide && !onStats && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="secondary" className="font-normal">
@@ -495,40 +543,87 @@ export default function App() {
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
-                  <Layouts value={view.layout} onPick={(layout) => set({ layout })} />
+                  {onStats ? <ChartsOrTables choices={choices} set={choose} /> : <Layouts value={view.layout} onPick={(layout) => set({ layout })} />}
                 </div>
               </div>
             )}
 
             {!wide && (
               <div ref={pager.bar} className="sticky top-0 z-30 -mx-4 space-y-2 bg-background px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-                <Tabs value={page} onValueChange={(p) => pager.to(p as Page)}>
-                  <TabsList className="relative h-11 w-full">
-                    <span
-                      ref={pager.mark}
-                      aria-hidden
-                      className="absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/3)] rounded-md bg-background shadow-sm transition-transform duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none dark:bg-input"
-                      style={pager.markStyle}
-                    />
-                    {pages.map((p) => (
-                      <TabsTrigger key={p} value={p} className="capitalize data-[state=active]:bg-transparent group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent">
-                        {p}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </Tabs>
-                {isPhone && repos.length > 0 && page !== "repos" && (
-                  <Button variant="secondary" className="h-11 max-w-full" aria-label="Show all repos" onClick={() => pickRepos([])}>
-                    <span className="truncate">{repos.length === 1 ? short(repos[0]) : `${repos.length} repos`}</span>
-                    <XIcon />
-                  </Button>
+                <div className="flex items-center gap-2">
+                  <Tabs value={page} onValueChange={(p) => pager.to(p as Page)} className="min-w-0 flex-1">
+                    <TabsList className="relative h-11 w-full">
+                      <span
+                        ref={pager.mark}
+                        aria-hidden
+                        className="absolute inset-y-[3px] left-[3px] rounded-md bg-background shadow-sm transition-transform duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none dark:bg-input"
+                        style={{ ...pager.markStyle, width: `calc((100% - 6px) / ${pages.length})` }}
+                      />
+                      {pages.map((p) => (
+                        <TabsTrigger key={p} value={p} className="capitalize data-[state=active]:bg-transparent group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent">
+                          {p}
+                        </TabsTrigger>
+                      ))}
+                    </TabsList>
+                  </Tabs>
+                  {isPhone && (
+                    <Pop
+                      title={onStats ? "Filter the stats" : "Filter and view"}
+                      action={
+                        <Button variant="ghost" className="h-11" disabled={!filters} onClick={resetFilters}>
+                          Reset
+                        </Button>
+                      }
+                      trigger={
+                        <Button variant="secondary" size="icon" className="relative size-11" aria-label={filters ? `Filter, ${filters} on` : "Filter"}>
+                          <SlidersHorizontalIcon />
+                          {filters > 0 && <Badge className="absolute -top-1 -right-1 h-4 min-w-4 px-1 text-[10px] tabular-nums">{filters}</Badge>}
+                        </Button>
+                      }
+                    >
+                      {onStats ? (
+                        <>
+                          <ChartsOrTables choices={choices} set={choose} className="w-full [&>*]:flex-1" />
+                          <StatsOptions choices={choices} set={choose} />
+                          <div>
+                            <p className="text-xs font-medium text-muted-foreground">Labels</p>
+                            <Labels choices={choices} set={choose} labels={labels} className="-mx-3 w-[calc(100%+1.5rem)]" />
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <Layouts value={view.layout} onPick={(layout) => set({ layout })} className="h-11 w-full [&>*]:flex-1" />
+                          {switches}
+                          <Pick title="Updates" options={KINDS} value={view.kind} onPick={(kind) => set({ kind })} />
+                          <Pick title="Sort repos" options={SORTS} value={view.sort} onPick={(sort) => set({ sort })} />
+                        </>
+                      )}
+                      <div>
+                        <p className="text-xs font-medium text-muted-foreground">Repos</p>
+                        <Picker names={names} picked={repos} onChange={pickRepos} className="-mx-3 w-[calc(100%+1.5rem)]" />
+                      </div>
+                    </Pop>
+                  )}
+                </div>
+                {isPhone && ((repos.length > 0 && page !== "repos") || view.q) && (
+                  <div className="flex flex-wrap gap-2">
+                    {searched}
+                    {repos.length > 0 && page !== "repos" && (
+                      <Button variant="secondary" className="h-11 max-w-full" aria-label="Show all repos" onClick={() => pickRepos([])}>
+                        <span className="truncate">{repos.length === 1 ? short(repos[0]) : `${repos.length} repos`}</span>
+                        <XIcon />
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
             )}
 
             <Pictures>
-              <main className={cn("min-h-0 flex-1", wide ? "overflow-clip [overflow-clip-margin:4px] [&>div]:h-full [&>div>div]:h-full [&_[skullet-ghost]]:h-full [&_[skullet-loading]]:h-full" : "-mx-4 touch-pan-y touch-pinch-zoom overflow-x-clip px-2")} {...pager.swipe}>
-                {wide ? (
+              <main className={cn("min-h-0 flex-1", wide && onStats ? "-mx-2 overflow-y-auto px-2 pb-2" : wide ? "overflow-clip [overflow-clip-margin:4px] [&>div]:h-full [&>div>div]:h-full [&_[skullet-ghost]]:h-full [&_[skullet-loading]]:h-full" : "-mx-4 touch-pan-y touch-pinch-zoom overflow-x-clip px-2")} {...pager.swipe}>
+                {wide && onStats ? (
+                  stats
+                ) : wide ? (
                   <Skeleton data={state} sample={sample} label="Loading issues">
                     {(data) => {
                       const found = foundIn(data)
@@ -543,9 +638,13 @@ export default function App() {
                   <div ref={pager.track} className="relative">
                     {pager.panes.map((pane) => (
                       <div key={pane.page} {...pane.props}>
-                        <Skeleton data={state} sample={sample} label="Loading issues">
-                          {(data) => list(pane.page, foundIn(data))}
-                        </Skeleton>
+                        {pane.page === "stats" ? (
+                          stats
+                        ) : (
+                          <Skeleton data={state} sample={sample} label="Loading issues">
+                            {(data) => list(pane.page, foundIn(data))}
+                          </Skeleton>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -591,12 +690,14 @@ export default function App() {
           onIssue={(to) => openIssue(to)}
           onRepo={(name) => {
             pickRepos([name])
-            if (!wide) pager.to("updates")
+            if (!wide && !onStats) pager.to("updates")
           }}
           onPanel={togglePanel}
           onResetPanels={() => setLayout(BOARD)}
           onResetFilters={resetFilters}
-          onBoards={() => setBoards(true)}
+          onBoards={() => setSettings({ open: true, accounts: true })}
+          other={hasStats ? (onStats ? "Lists" : "Stats") : null}
+          onOther={() => pager.to(onStats ? "repos" : "stats")}
           onClearFresh={() => clearFresh()}
         />
         <IssuePanel

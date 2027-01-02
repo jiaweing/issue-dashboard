@@ -20,6 +20,8 @@ export class Board extends DurableObject {
       this.meta = (await ctx.storage.get("meta")) ?? { at: null, error: null, v: "" }
       this.full = (await ctx.storage.get("full")) ?? null
       this.open = (await ctx.storage.get("open")) ?? null
+      // Every issue in short, for the stats: { v, text } for all repos and for public ones.
+      this.past = { all: await ctx.storage.get("past all"), open: await ctx.storage.get("past open") }
       this.learn(this.full ? JSON.parse(this.full).repos : [])
     })
   }
@@ -43,12 +45,25 @@ export class Board extends DurableObject {
         await this.ctx.storage.put({ full: this.full, open: this.open, meta: this.meta })
       } else {
         // Same numbers as before: only the time moves. Without the right numbers, ask for them.
-        if (v !== this.meta.v) return { watching: this.watching(), need: true }
+        if (v !== this.meta.v) return { watching: this.watching(), need: true, h: this.versions() }
         this.meta = { at, error, v }
         await this.ctx.storage.put("meta", this.meta)
       }
     }
-    return { watching: this.watching(), need: false }
+    return { watching: this.watching(), need: false, h: this.versions() }
+  }
+
+  versions() {
+    return { all: this.past.all?.v, open: this.past.open?.v }
+  }
+
+  async keepPast(who, v, text) {
+    this.past[who] = { v, text }
+    await this.ctx.storage.put(`past ${who}`, this.past[who])
+  }
+
+  readPast(all) {
+    return (all ? this.past.all : this.past.open)?.text
   }
 
   watching() {
@@ -58,7 +73,7 @@ export class Board extends DurableObject {
   read(all, known) {
     this.seen = Date.now()
     const v = `${this.meta.v}-${all ? "all" : "public"}`
-    const head = JSON.stringify({ at: this.meta.at, error: this.meta.error, v })
+    const head = JSON.stringify({ at: this.meta.at, error: this.meta.error, v, h: this.versions()[all ? "all" : "open"] })
     const state = all ? this.full : this.open
     return known === v || !state ? head : `${head.slice(0, -1)},"state":${state}}`
   }
@@ -155,6 +170,18 @@ export default {
     if (url.pathname === "/api/push" && req.method === "POST") {
       if (!(await isPc())) return json({ ok: false }, { status: 401 })
       return json(await board.push(await req.json()))
+    }
+    if (url.pathname === "/api/history" && req.method === "GET") {
+      const text = await board.readPast(await seesAll())
+      return text ? json(text) : json({ ok: false }, { status: 404 })
+    }
+    if (url.pathname === "/api/history" && req.method === "PUT") {
+      if (!(await isPc())) return json({ ok: false }, { status: 401 })
+      const [who, v] = [url.searchParams.get("for"), url.searchParams.get("v")]
+      if (!["all", "open"].includes(who) || !/^[\da-f]{16}$/.test(v ?? "")) return json({ ok: false }, { status: 400 })
+      // The PC already left private repos out of "open". Reading the text here would cost more time than a free Worker has.
+      await board.keepPast(who, v, await req.text())
+      return json({ ok: true })
     }
     if (url.pathname === "/api/live") {
       if (!(await isPc())) return json({ ok: false }, { status: 401 })

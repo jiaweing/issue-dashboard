@@ -17,7 +17,8 @@ export type Issue = {
 }
 // `total` is there when the lists do not hold every repo and issue.
 export type State = { repos: Repo[]; updates: Issue[]; closed: Issue[]; total?: { open: number; opened: number; closed: number }; note?: string }
-export type Answer = { at: string | null; error: string | null; v: string; phone?: string; state?: State }
+// `h` is the version of the stats, see useHistory.
+export type Answer = { at: string | null; error: string | null; v: string; h?: string; phone?: string; state?: State }
 
 // One issue as the panel shows it. Comments run from old to new; `before` asks for older ones.
 export type Detail = {

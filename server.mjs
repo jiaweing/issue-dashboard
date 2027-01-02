@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { openHistory } from './history.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 try { process.loadEnvFile(join(here, '.env')); } catch { /* No file, no settings. */ }
@@ -22,6 +23,7 @@ const DISCOVER_MS = 10 * 60_000;
 const TODAY_MS = 2 * 60_000;
 const WEEK_MS = 7 * 86_400_000;
 const BEAT_MS = 30_000;
+const HISTORY_MS = 60_000;
 const SNIPPET = 240;
 const run = promisify(execFile);
 const dist = join(here, 'dist');
@@ -45,6 +47,7 @@ let lastLocal = 0;
 let siteWatched = false;
 let siteHas = '';
 let siteDown = false;
+let lastHistory = 0;
 let busy = false;
 let discovering = false;
 const extras = new Map(); // issue id -> { at, by, avatar, labels, comments, comment }
@@ -73,16 +76,19 @@ async function gql(query, variables = {}, retry = true) {
   return body.data;
 }
 
-// Every repo with open issues, or with issue activity in the last week.
+const history = await openHistory({ gql, file: join(here, 'history.json'), log });
+
+// The lists show every repo with open issues, or with issue activity in the last week. The stats know all repos.
 async function discover() {
   const found = [];
+  const every = [];
   let after = null;
   do {
     const { viewer } = await gql(
       `query($after: String) { viewer { repositories(first: 100, after: $after, isArchived: false,
         ownerAffiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR]) {
         pageInfo { hasNextPage endCursor }
-        nodes { id owner { login } open: issues(states: OPEN) { totalCount }
+        nodes { id nameWithOwner isPrivate owner { login } open: issues(states: OPEN) { totalCount } all: issues { totalCount }
           last: issues(first: 1, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { updatedAt } } } } } }`,
       { after },
     );
@@ -90,12 +96,14 @@ async function discover() {
     for (const r of page.nodes) {
       if (accounts.length && !accounts.includes(r.owner.login.toLowerCase())) continue;
       const last = r.last.nodes[0];
+      if (last) every.push({ id: r.id, name: r.nameWithOwner, isPrivate: r.isPrivate, open: r.open.totalCount, total: r.all.totalCount, last: last.updatedAt });
       if (r.open.totalCount || (last && Date.now() - Date.parse(last.updatedAt) < WEEK_MS)) found.push(r.id);
     }
     after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
   } while (after);
   repos = found;
   await writeFile(saved, JSON.stringify(repos));
+  await history.update(every, true);
 }
 
 // Slow (every repo is asked), so it runs beside the polls and its result is kept on disk.
@@ -207,7 +215,7 @@ async function poll() {
   try {
     const data = await gql(
       `query($ids: [ID!]!) {
-        nodes(ids: $ids) { ... on Repository { nameWithOwner url isPrivate
+        nodes(ids: $ids) { ... on Repository { id nameWithOwner url isPrivate all: issues { totalCount }
           open: issues(states: OPEN) { totalCount }
           recent: issues(first: 30, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...I } }
           closed: issues(first: 30, states: CLOSED, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...I } } } } }
@@ -227,6 +235,9 @@ async function poll() {
       updates: items('recent').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       closed: items('closed').sort((a, b) => b.closedAt.localeCompare(a.closedAt)),
     };
+    // Beside the polls: a long read must not hold up the lists.
+    history.update(list.map((r) => ({ id: r.id, name: r.nameWithOwner, isPrivate: r.isPrivate, open: r.open.totalCount, total: r.all.totalCount, last: r.recent.nodes[0]?.updatedAt })))
+      .catch((e) => log('history:', e.message));
     meta = { at: new Date().toISOString(), error: null, v: createHash('sha256').update(JSON.stringify(state)).digest('hex').slice(0, 16) };
   } catch (e) {
     log(e.message);
@@ -245,6 +256,23 @@ async function send(body) {
   return res.json();
 }
 
+// Two texts: one for your own devices, one with public repos only. Sent when they changed, at most once a minute.
+async function sendHistory(has) {
+  const { texts } = history;
+  if (!texts || Date.now() - lastHistory < HISTORY_MS) return;
+  for (const who of ['open', 'all']) {
+    if (has[who] === texts.v[who]) continue;
+    lastHistory = Date.now();
+    const res = await fetch(`${SITE}/api/history?for=${who}&v=${texts.v[who]}`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${keys.push}`, 'content-type': 'text/plain' },
+      body: texts[who],
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(`site answered ${res.status} to the history`);
+  }
+}
+
 async function sync(polled) {
   if (!keys) return;
   try {
@@ -256,6 +284,7 @@ async function sync(polled) {
       siteHas = meta.v;
     }
     siteWatched = answer.watching;
+    await sendHistory(answer.h ?? {});
     if (siteDown) log('site: back');
     siteDown = false;
   } catch (e) {
@@ -321,12 +350,16 @@ createServer(async (req, res) => {
     if (opened) turn();
     const same = url.searchParams.get('v') === meta.v;
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    return res.end(JSON.stringify({ ...meta, phone: keys ? `${SITE}/#key=${keys.view}` : undefined, state: same || !state ? undefined : state }));
+    return res.end(JSON.stringify({ ...meta, h: history.texts?.v.all, phone: keys ? `${SITE}/#key=${keys.view}` : undefined, state: same || !state ? undefined : state }));
   }
   if (url.pathname === '/api/issue') {
     const { status, body } = await readIssue(Object.fromEntries(url.searchParams));
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     return res.end(body ?? '{"ok":false}');
+  }
+  if (url.pathname === '/api/history' && history.texts) {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(history.texts.all);
   }
   if (url.pathname.startsWith('/api/')) return res.writeHead(404).end();
   // Every address without a file ending is the page itself.
