@@ -10,6 +10,8 @@ import { Pick } from "@/parts"
 
 // The filters of the stats page. They sit above it, so they must not bring the charts along.
 type Props = { choices: Choices; set: (change: Partial<Choices>) => void }
+// `out` are the labels that the whole board leaves out.
+type LabelProps = Props & { labels: string[]; out: string[]; onOut: (label: string) => void }
 
 const periods = Object.entries(PERIODS) as [Choices["period"], string][]
 
@@ -44,15 +46,19 @@ const kindOf = (label: string) => label.slice(0, Math.max(0, label.indexOf(":"))
 // `type:` stands for issues without a type.
 export const labelText = (label: string) => label.slice(label.indexOf(":") + 1) || `No ${kindOf(label)}`
 
-type LabelPickerProps = { labels: string[]; picked: string[]; onChange: (labels: string[]) => void; className?: string }
-export function LabelPicker({ labels, picked, ...rest }: LabelPickerProps) {
-  return <Picker what="label" names={[...new Set([...labels, ...picked])]} picked={picked} textOf={labelText} noteOf={kindOf} {...rest} />
+type LabelPickerProps = { labels: string[]; picked: string[]; onChange: (labels: string[]) => void; out: string[]; onOut: (label: string) => void; className?: string }
+export function LabelPicker({ labels, picked, out, ...rest }: LabelPickerProps) {
+  return <Picker what="label" names={[...new Set([...labels, ...picked, ...out])]} picked={picked} out={out} textOf={labelText} noteOf={kindOf} {...rest} />
 }
-export function Labels({ choices, set, labels, className }: Props & { labels: string[]; className?: string }) {
-  return <LabelPicker labels={labels} picked={choices.labels} onChange={(labels) => set({ labels })} className={className} />
+export function Labels({ choices, set, onOut, ...rest }: LabelProps & { className?: string }) {
+  const leave = (label: string) => {
+    onOut(label)
+    if (choices.labels.includes(label)) set({ labels: choices.labels.filter((l) => l !== label) })
+  }
+  return <LabelPicker picked={choices.labels} onChange={(labels) => set({ labels })} onOut={leave} {...rest} />
 }
 
-export function LabelsButton(props: Props & { labels: string[] }) {
+export function LabelsButton(props: LabelProps) {
   const { labels } = props.choices
   return (
     <Popover>

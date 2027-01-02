@@ -23,15 +23,19 @@ import { type Issue, keyOf, ownerOf, pathOf, sameIssue, short, type State, type 
 import { isCovered, isOutside, startMarquee } from "@/lib/marquee"
 import { usePager } from "@/lib/pager"
 import { freshKey, HISTORY_MS, useHistory, useIssues } from "@/lib/source"
+import { changeRules, rulesOf, useRules } from "@/lib/rule-store"
+import { factOfLabel, isBeyondStats, labelsLeftOut, leftOut, needsIssues, renameIn, type Rule, rulesIn, siftRows, toggleOut, WHOLE } from "@/lib/rules"
 import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices, withRest } from "@/lib/stats"
 import { usePull } from "@/lib/touch"
 import { cn } from "@/lib/utils"
-import { BOARD, type Board, DEFAULTS, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, looksBack, MOD, nameOf, type PanelView, PLAIN, repoOf, savePanelViews, useMedia, usePhone, useWide, type View } from "@/lib/view"
+import { BOARD, type Board, DEFAULTS, isDeep, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, MOD, nameOf, type PanelView, PLAIN, repoOf, savePanelViews, useMedia, usePhone, useWide, type View } from "@/lib/view"
 import { PanelFilter, UNFILTERED } from "@/panel-filter"
 import { Panels, toTop } from "@/panels"
 import { AccountMenu, BoardForm, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
 import { Peek } from "@/peek"
 import { Pictures } from "@/pictures"
+import { HiddenCount, RuleChips } from "@/rule-bar"
+import { choicesOfIssues, choicesOfRepos, RuleMenu } from "@/rule-menu"
 import { ChartsOrTables, Labels, LabelsButton, Periods, StatsOptions } from "@/stats-filters"
 import { Owners, Tips } from "@/tip"
 import { NoteText } from "@/writing"
@@ -119,6 +123,9 @@ export default function App() {
   const [choices, setChoices] = useState(loadChoices)
   // The rows of the stats around the open issue, as they were when it was opened.
   const [listed, setListed] = useState<Issue[]>([])
+  const rules = useRules(board)
+  // The panel that shows what its rules hide.
+  const [peeked, setPeeked] = useState("")
   const closing = useRef(false)
   const isPhone = usePhone()
   const wide = useWide()
@@ -127,8 +134,8 @@ export default function App() {
 
   const pager = usePager(pages, page, go, isPhone)
   const statsOn = onStats || pager.panes.some((p) => p.page === "stats")
-  // A panel that is sorted or filtered by itself also looks at the issues that were quiet for long.
-  const deep = !onStats && (wide ? layout.panels : pager.panes.map((p) => p.page)).some((p) => p !== "repos" && p !== "closed" && !!saved[p] && looksBack(saved[p]))
+  // A panel that is sorted or filtered by itself also looks at the issues that were quiet for long, and so do the numbers that a rule leaves.
+  const deep = !onStats && (needsIssues(rulesIn(rules, "repos")) || (wide ? layout.panels : pager.panes.map((p) => p.page)).some((p) => isDeep(p, saved[p] ?? PLAIN, rules)))
   const past = useHistory(h, hasStats && (statsOn || deep), statsOn ? HISTORY_MS.stats : HISTORY_MS.lists)
   const rest = deep && hasStats ? past.rows : null
   const state = useMemo(() => read && withEdits(withRest(read, rest), edits), [read, rest, edits])
@@ -159,7 +166,10 @@ export default function App() {
   const who = board ? (me?.tag ?? readToken()) : ""
   useEffect(() => connect(board, board ? !!who : isMine), [board, who, isMine])
   // Picks belong to the lists they were made in.
-  useEffect(() => setPicked([]), [board, page, wide])
+  useEffect(() => {
+    setPicked([])
+    setPeeked("")
+  }, [board, page, wide])
 
   function go(next: Page) {
     history.pushState(null, "", pathFor(board, next))
@@ -196,7 +206,22 @@ export default function App() {
   // A saved repo that is not on this board must not hide everything.
   const repos = useMemo(() => view.repos.filter((n) => known.has(n)), [view.repos, known])
   const views = useMemo(() => knownViews(saved, known), [saved, known])
-  const lists = useMemo(() => state && listsOf(state, { ...view, repos }, views), [state, view, repos, views])
+  // Rules with an age look at the clock every five minutes.
+  const clock = rules.length ? Math.floor(Date.now() / 300_000) * 300_000 : 0
+  const lists = useMemo(() => state && listsOf(state, { ...view, repos }, views, { rules, now: clock, peek: peeked }), [state, view, repos, views, rules, clock, peeked])
+  const statRows = useMemo(() => past.rows && siftRows(past.rows, rulesIn(rules, WHOLE), clock), [past.rows, rules, clock])
+  function editRules(change: (rules: Rule[]) => Rule[], text?: string) {
+    const before = rulesOf(board)
+    changeRules(board, change)
+    setShown(SHOWN)
+    setPicked([])
+    // What is left out can't stay picked, or nothing would be left.
+    const out = leftOut(rulesOf(board), WHOLE, "repo")
+    if (repos.some((n) => out.includes(n))) pickRepos(repos.filter((n) => !out.includes(n)))
+    if (text) say(text, { undo: () => changeRules(board, () => before) })
+  }
+  const leaveRepo = (name: string) => editRules((all) => toggleOut(all, WHOLE, { field: "repo", values: [name] }))
+  const leaveLabel = (label: string) => editRules((all) => toggleOut(all, WHOLE, factOfLabel(label)))
   function setPanel(panel: string, change: Partial<PanelView>) {
     toTop(panel)
     setShown(SHOWN)
@@ -207,11 +232,12 @@ export default function App() {
     const stays = [...everyIssue.values()].some((i) => i.repo !== repo && i.labels?.some((l) => l.name === from))
     const swap = (labels: string[]) => (labels.includes(from) ? [...new Set(labels.flatMap((l) => (l === from ? (stays ? [from, to] : [to]) : [l])))] : labels)
     setSaved((all) => Object.fromEntries(Object.entries(all).map(([panel, v]) => [panel, { ...v, labels: swap(v.labels) }])))
+    changeRules(board, (all) => renameIn(all, from, to, stays))
   }
   const panels = state ? layout.panels.filter((p) => !repoOf(p) || known.has(repoOf(p)!)) : layout.panels
   const shownPanels = panels.length ? panels : BOARD.panels
 
-  const sum = (key: "open" | "opened" | "closed") => state?.total?.[key] ?? state?.repos.reduce((n, r) => n + r[key], 0) ?? 0
+  const sum = (key: "open" | "opened" | "closed") => lists?.total[key] ?? 0
   const total = sum("open")
   useEffect(() => {
     document.title = target ? `${short(target.repo)} #${target.number}` : state ? `${total} open issues` : "Issues"
@@ -341,7 +367,18 @@ export default function App() {
           kind="repos"
           panel={panel}
           picks={repoPicks}
-          menu={(key) => <RepoMenu names={repos.length > 1 && repos.includes(key) ? repos : [key]} picked={repos} wide={wide} onPick={pickRepos} onPin={pin} onCopy={copy} />}
+          menu={(key) => {
+            const names = repos.length > 1 && repos.includes(key) ? repos : [key]
+            return (
+              <RuleMenu choices={choicesOfRepos(names)} panel={panel} name={nameOf(layout, panel)} onRules={editRules}>
+                {(items) => (
+                  <RepoMenu names={names} picked={repos} wide={wide} onPick={pickRepos} onPin={pin} onCopy={copy}>
+                    {items}
+                  </RepoMenu>
+                )}
+              </RuleMenu>
+            )
+          }}
         >
           {found.repos.map((r) => (
             <RepoRow key={r.name} repo={r} fresh={fresh.get(`${r.name} ${r.open}`)} on={repos.includes(r.name)} now={now} />
@@ -366,18 +403,25 @@ export default function App() {
           menu={(key) => {
             const issue = everyIssue.get(key)
             if (!issue) return null
+            const issues = isPicked.has(key) && pickedIssues.length > 1 ? [issue, ...pickedIssues.filter((i) => i !== issue)] : [issue]
             return (
-              <IssueMenu
-                issues={isPicked.has(key) && pickedIssues.length > 1 ? [issue, ...pickedIssues.filter((i) => i !== issue)] : [issue]}
-                isPicked={isPicked.has(key)}
-                wide={wide}
-                onOpen={(i) => openIssue(i, panel)}
-                onToggle={(i) => setPicked(toggled(picked, keyOf(i)))}
-                onOnly={(repo) => pickRepos([repo])}
-                onPin={pin}
-                onCopy={copy}
-                onClosed={() => isPicked.has(key) && setPicked([])}
-              />
+              <RuleMenu choices={choicesOfIssues(issues)} panel={panel} name={nameOf(layout, panel)} onRules={editRules}>
+                {(items) => (
+                  <IssueMenu
+                    issues={issues}
+                    isPicked={isPicked.has(key)}
+                    wide={wide}
+                    onOpen={(i) => openIssue(i, panel)}
+                    onToggle={(i) => setPicked(toggled(picked, keyOf(i)))}
+                    onOnly={(repo) => pickRepos([repo])}
+                    onPin={pin}
+                    onCopy={copy}
+                    onClosed={() => isPicked.has(key) && setPicked([])}
+                  >
+                    {items}
+                  </IssueMenu>
+                )}
+              </RuleMenu>
             )
           }}
         >
@@ -407,6 +451,19 @@ export default function App() {
     )
   }
 
+  // The rules of a panel and what they hide. Without a toolbar those of the whole board are here too.
+  function ruleBar(panel: string, found: Lists | null) {
+    if (found !== lists || !rulesIn(rules, panel).length) return null
+    return (
+      <div className="flex flex-wrap items-center gap-1 px-1 pb-1 empty:hidden max-md:gap-2 max-md:px-2 max-md:pb-2">
+        {[...(wide ? [] : [WHOLE]), ...(panel === WHOLE ? [] : [panel])].map((place) => (
+          <RuleChips key={place} rules={rules} place={place} onRules={editRules} onEdit={() => {}} className="h-7 text-xs" />
+        ))}
+        {found && panel !== WHOLE && <HiddenCount hidden={found.hidden(panel)} on={peeked === panel} onPeek={(on) => setPeeked(on ? panel : "")} />}
+      </div>
+    )
+  }
+
   const switches = (
     <div>
       <Toggle text="Only repos with open issues" on={view.hasOpen} onChange={(hasOpen) => set({ hasOpen })} />
@@ -416,8 +473,10 @@ export default function App() {
   )
   const stats = (
     <Suspense fallback={<SkeletonBox width="100%" height={480} radius={12} />}>
+      {!wide && ruleBar(WHOLE, lists)}
+      {isBeyondStats(rulesIn(rules, WHOLE)) && <p className="pb-3 text-sm text-pretty text-muted-foreground max-lg:px-2">The stats know no people and not every title, so rules about them do not count here.</p>}
       <StatsPage
-        rows={past.rows}
+        rows={statRows}
         why={h === "" ? "The stats are being counted. This takes a few minutes the first time." : past.failed ? "The stats could not be loaded. Trying again." : ""}
         choices={choices}
         set={choose}
@@ -443,7 +502,7 @@ export default function App() {
   )
   const foundIn = (data: State) => (data === state && lists ? lists : listsOf(data, DEFAULTS, {}))
   const countOf = (panel: string, found: Lists) => (panel === "repos" ? found.repos : found.issues(panel)).length
-  const tools = (panel: string, found: Lists) => <PanelFilter panel={panel} view={views[panel] ?? PLAIN} lists={found} names={names} onChange={(change) => setPanel(panel, change)} />
+  const tools = (panel: string, found: Lists) => <PanelFilter panel={panel} view={views[panel] ?? PLAIN} lists={found} names={names} rules={rules} onChange={(change) => setPanel(panel, change)} onOut={(fact) => editRules((all) => toggleOut(all, panel, fact))} />
   // The form takes the place of the lists until there is something to show.
   const start = !state && (!hasFeed ? !board : !!error && !!board)
 
@@ -545,12 +604,12 @@ export default function App() {
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent align="start" className="w-80 p-1 pt-2">
-                      <Picker names={names} picked={repos} onChange={pickRepos} />
+                      <Picker names={names} picked={repos} onChange={pickRepos} out={leftOut(rules, WHOLE, "repo")} onOut={leaveRepo} />
                     </PopoverContent>
                   </Popover>
                   {onStats ? (
                     <>
-                      <LabelsButton choices={choices} set={choose} labels={labels} />
+                      <LabelsButton choices={choices} set={choose} labels={labels} out={labelsLeftOut(rules, WHOLE)} onOut={leaveLabel} />
                       <Periods choices={choices} set={choose} small={!roomy} />
                     </>
                   ) : (
@@ -585,6 +644,7 @@ export default function App() {
                     )}
                   </Pop>
                   {searched}
+                  <RuleChips rules={rules} place={WHOLE} onRules={editRules} onEdit={() => {}} className="h-9" />
                   {(filters > 0 || view.q) && (
                     <Button variant="ghost" className="text-muted-foreground" onClick={resetFilters}>
                       Reset
@@ -668,7 +728,7 @@ export default function App() {
                           <StatsOptions choices={choices} set={choose} />
                           <div>
                             <p className="text-xs font-medium text-muted-foreground">Labels</p>
-                            <Labels choices={choices} set={choose} labels={labels} className="-mx-3 w-[calc(100%+1.5rem)]" />
+                            <Labels choices={choices} set={choose} labels={labels} out={labelsLeftOut(rules, WHOLE)} onOut={leaveLabel} className="-mx-3 w-[calc(100%+1.5rem)]" />
                           </div>
                         </>
                       ) : (
@@ -680,7 +740,7 @@ export default function App() {
                       )}
                       <div>
                         <p className="text-xs font-medium text-muted-foreground">Repos</p>
-                        <Picker names={names} picked={repos} onChange={pickRepos} className="-mx-3 w-[calc(100%+1.5rem)]" />
+                        <Picker names={names} picked={repos} onChange={pickRepos} out={leftOut(rules, WHOLE, "repo")} onOut={leaveRepo} className="-mx-3 w-[calc(100%+1.5rem)]" />
                       </div>
                     </Pop>
                   </div>
@@ -708,7 +768,12 @@ export default function App() {
                         const found = foundIn(data)
                         return (
                           <Panels board={layout} panels={shownPanels} onBoard={setLayout} countOf={(panel) => countOf(panel, found)} tools={(panel) => tools(panel, found)} onPress={press}>
-                            {(panel) => list(panel, found)}
+                            {(panel) => (
+                              <>
+                                {ruleBar(panel, found)}
+                                {list(panel, found)}
+                              </>
+                            )}
                           </Panels>
                         )
                       }}
@@ -732,6 +797,7 @@ export default function App() {
                                       </span>
                                       {tools(pane.page, found)}
                                     </div>
+                                    {ruleBar(pane.page, found)}
                                     {list(pane.page, found)}
                                   </>
                                 )

@@ -1,9 +1,9 @@
-import { ListFilterIcon, XIcon } from "lucide-react"
+import { ListFilterIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 import { Picker } from "@/board"
 import { Button } from "@/components/ui/button"
 import { ownerOf, short } from "@/lib/issues"
-import { peopleOf } from "@/lib/rules"
+import { type Fact, factOfLabel, labelsLeftOut, leftOut, peopleOf, type Rule } from "@/lib/rules"
 import { labelsIn } from "@/lib/stats"
 import { filtersOf, ISSUE_SORTS, type IssueSort, type Lists, type PanelView, PLAIN, repoOf, SORTS, STATES, titleOf } from "@/lib/view"
 import { More, Pick, Pop } from "@/parts"
@@ -20,7 +20,10 @@ type Props = {
   lists: Lists
   // Every repo of the board.
   names: string[]
+  rules: Rule[]
   onChange: (change: Partial<PanelView>) => void
+  // Leaves something out of this panel, or takes it back in.
+  onOut: (fact: Fact) => void
 }
 
 // Filters without the order.
@@ -31,7 +34,7 @@ const sortsFor = (panel: string) => {
   return { ...rest, latest: panel === "closed" ? "Latest closes" : rest.latest, ...(repoOf(panel) ? {} : { repo }) } as Record<IssueSort, string>
 }
 
-// Sorting and filters of one panel: a button in its head, and beside it what is on.
+// Sorting and filters of one panel: a button in its head, and beside it the order. What is on shows above the list.
 export function PanelFilter(props: Props) {
   const { panel, view, onChange } = props
   const [page, setPage] = useState<Page | null>(null)
@@ -42,12 +45,6 @@ export function PanelFilter(props: Props) {
   return (
     <div className="ml-auto flex min-w-0 items-center">
       {order && <span className="min-w-0 truncate pr-1 text-xs text-muted-foreground">{order}</span>}
-      {on > 0 && (
-        <Button variant="ghost" className="h-8 shrink-0 gap-1 px-2 text-xs tabular-nums has-[>svg]:px-2 max-md:h-11" aria-label={`Clear the filters of ${title}`} data-tip="Clear filters" onClick={() => onChange(UNFILTERED)}>
-          {on} on
-          <XIcon className="size-3.5" />
-        </Button>
-      )}
       <Pop
         title={page ? PAGES[page] : title}
         className="w-80"
@@ -75,7 +72,7 @@ export function PanelFilter(props: Props) {
 }
 
 // Only on the page while it is open, so the lists are not searched for names before.
-function Choices({ panel, view, lists, names, onChange, page, onPage }: Props & { page: Page | null; onPage: (page: Page) => void }) {
+function Choices({ panel, view, lists, names, rules, onChange, onOut, page, onPage }: Props & { page: Page | null; onPage: (page: Page) => void }) {
   const found = useMemo(() => {
     if (panel === "repos") return { labels: [], people: [] }
     const all = lists.all(panel)
@@ -90,16 +87,24 @@ function Choices({ panel, view, lists, names, onChange, page, onPage }: Props & 
 
   const inset = "-mx-3 w-[calc(100%+1.5rem)]"
   const pick = (of: Page) => (list: string[]) => onChange({ [of]: list })
-  if (page === "labels") return <LabelPicker labels={found.labels} picked={view.labels} onChange={pick("labels")} className={inset} />
-  if (page === "repos") return <Picker names={names} picked={view.repos} onChange={pick("repos")} className={inset} />
+  const leave = (of: Page, factOf: (name: string) => Fact) => (name: string) => {
+    onOut(factOf(name))
+    if (view[of].includes(name)) onChange({ [of]: view[of].filter((n) => n !== name) })
+  }
+  if (page === "labels") return <LabelPicker labels={found.labels} picked={view.labels} onChange={pick("labels")} out={labelsLeftOut(rules, panel)} onOut={leave("labels", factOfLabel)} className={inset} />
+  if (page === "repos") return <Picker names={names} picked={view.repos} onChange={pick("repos")} out={leftOut(rules, panel, "repo")} onOut={leave("repos", (n) => ({ field: "repo", values: [n] }))} className={inset} />
+  const field = page === "accounts" ? "owner" : "person"
+  const out = leftOut(rules, panel, field)
   if (page)
     return (
       <Picker
         what={page === "accounts" ? "account" : "name"}
         pictures
-        names={page === "accounts" ? accounts : [...new Set([...found.people, ...view.people])]}
+        names={page === "accounts" ? accounts : [...new Set([...found.people, ...view.people, ...out])]}
         picked={view[page]}
         onChange={pick(page)}
+        out={out}
+        onOut={leave(page, (n) => ({ field, values: [n] }))}
         textOf={same}
         noteOf={none}
         className={inset}

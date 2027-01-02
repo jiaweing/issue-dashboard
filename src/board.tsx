@@ -1,4 +1,4 @@
-import { CheckIcon, CircleCheckIcon, CircleDotIcon, CircleSlashIcon, Columns3Icon, CopyIcon, CopyXIcon, ExternalLinkIcon, FilterIcon, FilterXIcon, HashIcon, LinkIcon, LockIcon, MessageSquareIcon, PanelRightOpenIcon, PencilIcon, PlayIcon, PlusIcon, SquareArrowOutUpRightIcon, SquareCheckIcon, TagIcon, TypeIcon, UserPlusIcon } from "lucide-react"
+import { BanIcon, CheckIcon, CircleCheckIcon, CircleDotIcon, CircleSlashIcon, Columns3Icon, CopyIcon, CopyXIcon, ExternalLinkIcon, FilterIcon, FilterXIcon, HashIcon, LinkIcon, LockIcon, MessageSquareIcon, PanelRightOpenIcon, PencilIcon, PlayIcon, PlusIcon, SquareArrowOutUpRightIcon, SquareCheckIcon, TagIcon, TypeIcon, UserPlusIcon } from "lucide-react"
 import { createContext, type KeyboardEvent, type MouseEvent, memo, type ReactNode, use, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -14,7 +14,7 @@ import { useSettings } from "@/lib/settings"
 import { startMarquee } from "@/lib/marquee"
 import { useHold } from "@/lib/touch"
 import { cn } from "@/lib/utils"
-import { MOD, usePhone, type View } from "@/lib/view"
+import { ALT, MOD, usePhone, type View } from "@/lib/view"
 import { Belongs, Owner } from "@/tip"
 
 const focus = "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -264,8 +264,8 @@ type RowsProps = {
 }
 
 // The same menu is a context menu with a mouse and a drawer on phones. There, an item closes the drawer.
-const InDrawer = createContext<(() => void) | null>(null)
-function Item({ onSelect, children }: { onSelect: () => void; children: ReactNode }) {
+export const InDrawer = createContext<(() => void) | null>(null)
+export function Item({ onSelect, children }: { onSelect: () => void; children: ReactNode }) {
   const close = use(InDrawer)
   if (!close) return <ContextMenuItem onSelect={onSelect}>{children}</ContextMenuItem>
   return (
@@ -281,7 +281,7 @@ function Item({ onSelect, children }: { onSelect: () => void; children: ReactNod
     </Button>
   )
 }
-const Gap = () => (use(InDrawer) ? <div className="h-2" /> : <ContextMenuSeparator />)
+export const Gap = () => (use(InDrawer) ? <div className="h-2" /> : <ContextMenuSeparator />)
 const Keys = ({ children }: { children: ReactNode }) => (use(InDrawer) ? null : <ContextMenuShortcut>{children}</ContextMenuShortcut>)
 
 // The rows of one panel, with the menu that they share. It opens with a right click, or by holding a row.
@@ -342,9 +342,10 @@ const visit = (url: string) => {
   window.open(url, "_blank", "noopener")
 }
 
-type RepoMenuProps = { names: string[]; picked: string[]; wide: boolean; onPick: (names: string[]) => void; onPin: (names: string[]) => void; onCopy: (text: string) => void }
+// `children` are the rules that can be made here, see rule-menu.tsx.
+type RepoMenuProps = { names: string[]; picked: string[]; wide: boolean; onPick: (names: string[]) => void; onPin: (names: string[]) => void; onCopy: (text: string) => void; children?: ReactNode }
 
-export function RepoMenu({ names, picked, wide, onPick, onPin, onCopy }: RepoMenuProps) {
+export function RepoMenu({ names, picked, wide, onPick, onPin, onCopy, children }: RepoMenuProps) {
   const { repos } = useActions()
   const all = names.every((n) => picked.includes(n))
   const one = names.length === 1 ? names[0] : null
@@ -365,6 +366,7 @@ export function RepoMenu({ names, picked, wide, onPick, onPin, onCopy }: RepoMen
           Open as {one ? "panel" : "panels"}
         </Item>
       )}
+      {children}
       <Gap />
       {one && (
         <>
@@ -460,9 +462,10 @@ type IssueMenuProps = {
   onPin: (repos: string[]) => void
   onCopy: (text: string) => void
   onClosed: () => void
+  children?: ReactNode
 }
 
-export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, onPin, onCopy, onClosed }: IssueMenuProps) {
+export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, onPin, onCopy, onClosed, children }: IssueMenuProps) {
   const [issue] = issues
   if (issues.length > 1)
     return (
@@ -480,6 +483,7 @@ export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, on
           <SquareCheckIcon />
           Unselect this one
         </Item>
+        {children}
         <Changes issues={issues} onClosed={onClosed} />
       </>
     )
@@ -515,6 +519,7 @@ export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, on
           <span className="truncate">Open {short(issue.repo)} as panel</span>
         </Item>
       )}
+      {children}
       <Gap />
       <Item onSelect={() => onCopy(issue.url)}>
         <LinkIcon />
@@ -544,16 +549,21 @@ type PickerProps = {
   pictures?: boolean
   // Off where picking everything makes no sense.
   all?: boolean
+  // What a rule leaves out. Alt and a click leaves one out, or takes it back in.
+  out?: string[]
+  onOut?: (name: string) => void
   className?: string
 }
 // A filter for repos, labels or people, in the popover on wide screens and in the filter drawer on phones.
-export function Picker({ names, picked, onChange, what = "repo", textOf = short, noteOf = ownerOf, colorOf, pictures = what === "repo", all: hasAll = true, className }: PickerProps) {
+export function Picker({ names, picked, onChange, what = "repo", textOf = short, noteOf = ownerOf, colorOf, pictures = what === "repo", all: hasAll = true, out = [], onOut, className }: PickerProps) {
   const [q, setQ] = useState("")
   const shift = useRef(false)
+  const alt = useRef(false)
   const anchor = useRef("")
   const shown = names.filter((n) => n.toLowerCase().includes(q.trim().toLowerCase()))
-  const everything = shown.length > 0 && shown.every((n) => picked.includes(n))
-  const all = () => onChange(everything ? picked.filter((n) => !shown.includes(n)) : [...new Set([...picked, ...shown])])
+  const free = shown.filter((n) => !out.includes(n))
+  const everything = free.length > 0 && free.every((n) => picked.includes(n))
+  const all = () => onChange(everything ? picked.filter((n) => !shown.includes(n)) : [...new Set([...picked, ...free])])
   // A marked row is for the keyboard. On a phone it would only scroll the drawer down to itself.
   const isPhone = usePhone()
   return (
@@ -563,9 +573,11 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
       className={cn("bg-transparent", className)}
       onClickCapture={(e) => {
         shift.current = e.shiftKey
+        alt.current = e.altKey
       }}
       onKeyDownCapture={(e) => {
         shift.current = e.shiftKey
+        alt.current = e.altKey
         // With text in the field, the keys belong to the text.
         if (!hasAll || e.key.toLowerCase() !== "a" || !(e.ctrlKey || e.metaKey) || (q && !e.shiftKey)) return
         e.preventDefault()
@@ -588,23 +600,42 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
               <CommandItem
                 key={n}
                 value={n}
-                data-key={n}
+                // Dragging over the rows picks those with a key.
+                data-key={out.includes(n) ? undefined : n}
+                data-out={out.includes(n) ? n : undefined}
                 className="select-none max-md:min-h-11"
                 onSelect={() => {
-                  if (hasAll && shift.current && anchor.current) onChange([...new Set([...picked, ...between(shown, anchor.current, n)])])
+                  if (onOut && (alt.current || out.includes(n))) return onOut(n)
+                  if (hasAll && shift.current && anchor.current) onChange([...new Set([...picked, ...between(free, anchor.current, n)])])
                   else onChange(toggled(picked, n))
                   anchor.current = n
                 }}
               >
-                <Checkbox tabIndex={-1} aria-hidden checked={picked.includes(n)} className="pointer-events-none" />
+                {out.includes(n) ? <BanIcon aria-label="Left out" className="size-4 text-destructive!" /> : <Checkbox tabIndex={-1} aria-hidden checked={picked.includes(n)} className="pointer-events-none" />}
                 {pictures && <Owner repo={n} size={20} />}
                 {colorOf && <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: `#${colorOf(n)}` }} />}
-                <span className="min-w-0 truncate">{textOf(n)}</span>
+                <span className={cn("min-w-0 truncate", out.includes(n) && "text-muted-foreground line-through")}>{textOf(n)}</span>
                 <span className="ml-auto max-w-24 shrink-0 truncate text-xs text-muted-foreground">{noteOf(n)}</span>
+                {/* A finger has no Alt key. */}
+                {isPhone && onOut && !out.includes(n) && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="-my-1.5 -mr-2 size-11 shrink-0 text-muted-foreground"
+                    aria-label={`Leave out ${textOf(n)}`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onOut(n)
+                    }}
+                  >
+                    <BanIcon />
+                  </Button>
+                )}
               </CommandItem>
             ))}
           </CommandGroup>
         )}
+        {onOut && !isPhone && shown.length > 0 && <p className="px-3 pt-1 pb-2 text-xs text-muted-foreground">{ALT} click leaves one out</p>}
       </CommandList>
     </Command>
   )
