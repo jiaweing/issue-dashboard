@@ -35,10 +35,11 @@ async function open({ path = "/", width, height, scale = 2, theme, tint = "purpl
     return route.fulfill({ response, json: answer })
   })
   await page.goto(SITE + path, { waitUntil: "load" })
-  await page.locator("[data-key*='/'], section").first().waitFor({ timeout: 30_000 })
+  // The loading picture has neither.
+  await page.locator(path === "/stats" ? "section[aria-label] svg" : path.length > 12 ? "section[aria-label=Comments]" : "[data-key*='/']").first().waitFor({ timeout: 30_000 })
   if (late) {
     await page.waitForTimeout(1_000)
-    const second = page.waitForResponse((r) => r.url().includes("/api/state"))
+    const second = page.waitForResponse((r) => r.url().includes("/api/state?v=before"))
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
     await second
     await page.locator(".fresh").first().waitFor({ timeout: 10_000 })
