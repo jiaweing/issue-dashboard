@@ -36,7 +36,7 @@ const list = {
   copy: { group: "Change", text: "Copy link", keys: ["Mod+C"], words: "url address share" },
   github: { group: "Change", text: "Open on GitHub", keys: ["O"], words: "browser external" },
 
-  send: { group: "Write", text: "Send", keys: ["Mod+Enter"], words: "comment submit", isElsewhere: true },
+  send: { group: "Write", text: "Send or save", keys: ["Mod+Enter"], words: "comment submit labels people", isElsewhere: true },
   movePanel: { group: "Panels", text: "Move the panel", keys: ["Mod+ArrowLeft", "Mod+ArrowRight"], words: "order drag column", isElsewhere: true },
 } satisfies Record<string, Shortcut>
 

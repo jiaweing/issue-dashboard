@@ -561,10 +561,12 @@ type PickerProps = {
   // What a rule leaves out. Alt and a click leaves one out, or takes it back in.
   out?: string[]
   onOut?: (name: string) => void
+  // For a window that is there for this list only.
+  autoFocus?: boolean
   className?: string
 }
 // A filter for repos, labels or people, in the popover on wide screens and in the filter drawer on phones.
-export function Picker({ names, picked, onChange, what = "repo", textOf = short, noteOf = ownerOf, colorOf, pictures = what === "repo", all: hasAll = true, out = [], onOut, className }: PickerProps) {
+export function Picker({ names, picked, onChange, what = "repo", textOf = short, noteOf = ownerOf, colorOf, pictures = what === "repo", all: hasAll = true, out = [], onOut, autoFocus = false, className }: PickerProps) {
   const [q, setQ] = useState("")
   const shift = useRef(false)
   const alt = useRef(false)
@@ -593,7 +595,7 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
         all()
       }}
     >
-      <CommandInput placeholder={`Search ${what}s`} aria-label={`Search ${what}s`} value={q} onValueChange={setQ} />
+      <CommandInput autoFocus={autoFocus && !isPhone} placeholder={`Search ${what}s`} aria-label={`Search ${what}s`} value={q} onValueChange={setQ} />
       <CommandList className="max-md:max-h-none max-md:overflow-visible">
         <CommandEmpty>Nothing found.</CommandEmpty>
         {shown.length > 0 && (

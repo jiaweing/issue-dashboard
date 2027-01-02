@@ -34,7 +34,7 @@ async function open(page: Page, baseURL: string, { path = "/", width = 1440 } = 
   const ready = page.waitForResponse((r) => r.url().endsWith("/api/do") && !!r.request().postData()?.includes('"repos"'))
   await page.goto(path)
   await ready
-  await expect(page.locator("[data-panel=updates] [data-key]").first()).toBeAttached()
+  await expect(page.locator("[data-list] [data-key^=acme]").first()).toBeAttached()
   return { tasks }
 }
 const focused = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.key ?? "")
@@ -118,7 +118,7 @@ test("the list behind ? shows every key and finds it by other words", async ({ p
 test("nothing happens behind a window or without a card", async ({ page, baseURL }) => {
   const { tasks } = await open(page, baseURL!)
   await press(page, "l")
-  await expect(page.getByRole("status")).toContainText("Go to an issue first")
+  await expect(page.getByRole("status").filter({ hasText: "Go to an issue first" })).toBeVisible()
   await press(page, "g", "u")
   await expect.poll(() => focused(page)).toBe(`${MINE}#1`)
   await press(page, "l")

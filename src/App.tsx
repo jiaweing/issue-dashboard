@@ -410,6 +410,8 @@ export default function App() {
   const lastOpen = useRef({ key: "", from: "" })
   if (target) lastOpen.current = { key: keyOf(target), from }
   function backToLists() {
+    // A double click on a card opens and closes the issue, and its title is being edited now.
+    if (document.querySelector("[data-list] [data-edit]")) return
     if (!goWanted()) focusKey(lastOpen.current.from, lastOpen.current.key)
   }
   useCardFocus()

@@ -143,6 +143,8 @@ function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel,
     close()
     action()
   }
+  // Words that only a command has are for the command.
+  const isCommand = !issues.length && !direct.length && !repos.length && shownActions.length > 0
   const filter = words.length > 0 && (
     <CommandGroup>
       <CommandItem value="filter" onSelect={run(() => set({ q: q.trim() }))} className="max-md:min-h-11">
@@ -156,7 +158,7 @@ function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel,
       <CommandInput placeholder="Search issues, repos and commands" aria-label="Search issues, repos and commands" className="h-12" value={q} onValueChange={setQ} />
       <CommandList onScroll={scroll.onScroll} className={cn(scroll.className, "mt-2 max-h-[min(26rem,60vh)] pb-2 max-md:max-h-none")}>
         <CommandEmpty>Nothing found.</CommandEmpty>
-        {!direct.length && filter}
+        {!direct.length && !isCommand && filter}
         {(issues.length > 0 || direct.length > 0) && (
           <CommandGroup heading={words.length ? "Issues" : "Latest updates"}>
             {issues.slice(0, 12).map((i) => (
@@ -200,6 +202,7 @@ function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel,
             ))}
           </CommandGroup>
         )}
+        {isCommand && filter}
       </CommandList>
     </Command>
   )

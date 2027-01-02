@@ -9,6 +9,8 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { type Asking, ask, closeIssues, createIssue, deleteComment, openWindow, type Options, readOptions, type Reason, rerun, type Run, setDraft, setLabels, setPeople, useActions, useDraft } from "@/lib/actions"
 import { ago, type Issue, short, type Target } from "@/lib/issues"
+import { type KeyId, keyHint } from "@/lib/keys"
+import { isStroke } from "@/lib/shortcuts"
 import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
 
@@ -65,8 +67,8 @@ function Frame({ title, action, onBack, className, children }: { title: string; 
     </>
   )
 }
-const Act = ({ text, disabled, onClick }: { text: string; disabled?: boolean; onClick: () => void }) => (
-  <Button size="sm" className="max-md:h-11" disabled={disabled} onClick={onClick}>
+const Act = ({ text, id, disabled, onClick }: { text: string; id?: KeyId; disabled?: boolean; onClick: () => void }) => (
+  <Button size="sm" className="max-md:h-11" {...(id && { "data-tip": text, ...keyHint(id) })} disabled={disabled} onClick={onClick}>
     {text}
   </Button>
 )
@@ -176,6 +178,8 @@ function OptionsPicker({ what, from: { options, failed, retry }, picked, onChang
           picked={picked}
           onChange={onChange}
           all={false}
+          // Not for the sample that shows while it loads.
+          autoFocus={o === options}
           what={what === "labels" ? "label" : "name"}
           textOf={(n) => n}
           noteOf={noteOf}
@@ -195,6 +199,7 @@ function Choose({ what, issues }: { what: "labels" | "people"; issues: Issue[] }
   const [picked, setPicked] = useState(before)
   const add = picked.filter((n) => !before.includes(n))
   const remove = before.filter((n) => !picked.includes(n))
+  const canSave = !!from.options && add.length + remove.length > 0
   function save() {
     shut()
     if (what === "people") setPeople(issues, add, remove)
@@ -203,10 +208,19 @@ function Choose({ what, issues }: { what: "labels" | "people"; issues: Issue[] }
   return (
     <Frame
       title={`${what === "labels" ? "Labels of" : "Assign"} ${nameOf(issues)}`}
-      action={<Act text="Save" disabled={!from.options || !(add.length || remove.length)} onClick={save} />}
+      action={<Act text="Save" id="send" disabled={!canSave} onClick={save} />}
       className="pb-2"
     >
-      <OptionsPicker what={what} from={from} picked={picked} onChange={setPicked} noteOf={(n) => (issues.length > 1 && !before.includes(n) && issues.some((i) => has(i).includes(n)) ? "On some" : "")} />
+      <div
+        onKeyDownCapture={(e) => {
+          if (!isStroke(e.nativeEvent, "Mod+Enter")) return
+          e.preventDefault()
+          e.stopPropagation()
+          if (canSave) save()
+        }}
+      >
+        <OptionsPicker what={what} from={from} picked={picked} onChange={setPicked} noteOf={(n) => (issues.length > 1 && !before.includes(n) && issues.some((i) => has(i).includes(n)) ? "On some" : "")} />
+      </div>
     </Frame>
   )
 }

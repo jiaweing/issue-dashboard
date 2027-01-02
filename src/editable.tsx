@@ -41,6 +41,8 @@ export function Editable({ value, onSave, label, canEdit = true, start = "click"
   // The name as it was when the edit began. New data must not replace what is being typed.
   const [before, setBefore] = useState<string | null>(null)
   const isEditing = before !== null
+  // Taking away the edit also takes its focus, and that must not save the same name again.
+  const isOver = useRef(true)
   const holdUntil = useRef(0)
   const retry = useRef(0)
   const latest = useRef({ begin, onEditing, isEditing })
@@ -62,6 +64,7 @@ export function Editable({ value, onSave, label, canEdit = true, start = "click"
     const name = ref.current
     if (!name || !canEdit || isEditing) return
     holdUntil.current = isOutside ? performance.now() + SETTLE : 0
+    isOver.current = false
     // At once, so that a phone still shows its keyboard for this tap.
     flushSync(() => setBefore(value))
     name.focus()
@@ -70,7 +73,8 @@ export function Editable({ value, onSave, label, canEdit = true, start = "click"
   }
 
   function end(isKept: boolean) {
-    if (before === null) return
+    if (before === null || isOver.current) return
+    isOver.current = true
     holdUntil.current = 0
     const next = tidy(ref.current?.textContent ?? "")
     const hadFocus = document.activeElement === ref.current
