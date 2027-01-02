@@ -9,7 +9,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { ago, type Issue, isPlainClick, pathOf, sameIssue, short, type Target } from "@/lib/issues"
 import { BY, type Choices, CHOICES, dayOf, type GroupSort, hourOf, length, PERIODS, type Row, type RowSort, type Sort, sorted, type Stats, statsOf, STUCK, weekday } from "@/lib/stats"
 import { cn } from "@/lib/utils"
-import { usePhone } from "@/lib/view"
+import { useWide } from "@/lib/view"
 import { Periods } from "@/stats-filters"
 
 const MORE = 10
@@ -58,13 +58,13 @@ type Props = {
 
 export default function StatsPage({ rows, why, now, ...rest }: Props) {
   const { choices, set, repos } = rest
-  const phone = usePhone()
+  const wide = useWide()
   const minute = Math.floor(now / 2)
   const stats = useMemo(() => rows && statsOf(rows, repos, choices, minute), [rows, repos, choices, minute])
   const [sample] = useState(() => sampleOf(minute))
   return (
     <div className="@container space-y-3 max-lg:px-2">
-      {phone && <Periods choices={choices} set={set} />}
+      {!wide && <Periods choices={choices} set={set} />}
       {!stats && why ? (
         <p className="px-3 py-8 text-center text-sm text-muted-foreground">{why}</p>
       ) : (

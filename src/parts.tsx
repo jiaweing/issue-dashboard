@@ -41,10 +41,11 @@ export function Pop({ title, trigger, action, onBack, open, onOpenChange, align 
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent aria-label={title} align={align} collisionPadding={8} className={cn("max-h-(--radix-popover-content-available-height) space-y-4 overflow-y-auto", className)}>
-        {back && (
+        {(back || action) && (
           <div className="flex items-center gap-1 text-sm font-medium">
             {back}
             {title}
+            {action && <div className="ml-auto">{action}</div>}
           </div>
         )}
         {children}
@@ -115,7 +116,7 @@ export function SettingsMenu({ install, board, hasFeed, at, onAt, onBoard }: Set
       open={at.open}
       onOpenChange={(open) => onAt({ open, accounts: !open && at.accounts })}
       trigger={
-        <Button variant="secondary" size="icon" className={icon} aria-label="Settings" data-tip="Settings">
+        <Button variant="ghost" size="icon" className={icon} aria-label="Settings" data-tip="Settings">
           <SettingsIcon />
         </Button>
       }
@@ -265,7 +266,7 @@ export function PhoneLink({ url }: { url: string }) {
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button variant="secondary" size="icon" className="max-md:hidden" aria-label="Open on your phone" data-tip="Open on your phone">
+        <Button variant="ghost" size="icon" className="max-md:hidden" aria-label="Open on your phone" data-tip="Open on your phone">
           <SmartphoneIcon />
         </Button>
       </DialogTrigger>

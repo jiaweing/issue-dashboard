@@ -88,6 +88,10 @@ const sample: State = {
   closed: Array.from({ length: 12 }, (_, i) => sampleIssue(i)),
 }
 
+// What floats over the list on phones and tablets.
+const FLOAT = "pointer-events-auto bg-popover/90 shadow-lg ring-1 ring-foreground/5 backdrop-blur-md"
+const CHIP = cn(FLOAT, "h-11 max-w-full min-w-0 rounded-full font-normal hover:bg-popover")
+
 const typing = (e: KeyboardEvent) => e.target instanceof Element && !!e.target.closest("input, textarea, select, [contenteditable]")
 
 export default function App() {
@@ -392,7 +396,7 @@ export default function App() {
   )
   // What the page was searched for. The search itself is in the command menu.
   const searched = view.q && (
-    <Button variant="secondary" className="max-w-full min-w-0 font-normal max-md:h-11" aria-label={`Clear the search for ${view.q}`} onClick={() => set({ q: "" })}>
+    <Button variant="ghost" className={wide ? "max-w-full min-w-0 bg-foreground/10 font-normal" : CHIP} aria-label={`Clear the search for ${view.q}`} onClick={() => set({ q: "" })}>
       <SearchIcon />
       <span className="max-w-40 truncate">{view.q}</span>
       <XIcon />
@@ -448,7 +452,7 @@ export default function App() {
             </Button>
             {phone && <PhoneLink url={phone} />}
             {!start && (
-              <Button variant="secondary" size="icon" className="max-md:size-11" aria-label="Search" data-tip="Search" data-keys={`${MOD} K`} onClick={() => setCommands(true)}>
+              <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Search" data-tip="Search" data-keys={`${MOD} K`} onClick={() => setCommands(true)}>
                 <SearchIcon />
               </Button>
             )}
@@ -468,9 +472,9 @@ export default function App() {
           </main>
         ) : (
           <>
-            {!isPhone && (
+            {wide && (
               <div className="flex flex-wrap items-center gap-2">
-                {wide && hasStats && (
+                {hasStats && (
                   <ToggleGroup type="single" aria-label="Page" className="mr-2" value={onStats ? "stats" : "lists"} onValueChange={(to) => to && pager.to(to === "stats" ? "stats" : "repos")}>
                     <ToggleGroupItem value="lists">
                       <Columns3Icon />
@@ -484,7 +488,7 @@ export default function App() {
                 )}
                 <Popover>
                   <PopoverTrigger asChild>
-                    <Button variant="secondary" className="max-w-52 min-w-0 font-normal" aria-label="Filter by repo">
+                    <Button variant="ghost" className="max-w-52 min-w-0 font-normal" aria-label="Filter by repo">
                       <ListFilterIcon />
                       <span className="truncate">{repos.length === 0 ? "All repos" : repos.length === 1 ? short(repos[0]) : `${repos.length} repos`}</span>
                     </Button>
@@ -517,7 +521,7 @@ export default function App() {
                   align="start"
                   className="w-80"
                   trigger={
-                    <Button variant="secondary" className="font-normal">
+                    <Button variant="ghost" className="font-normal">
                       <SlidersHorizontalIcon />
                       Options
                     </Button>
@@ -539,10 +543,10 @@ export default function App() {
                   </Button>
                 )}
                 <div className="ml-auto flex items-center gap-2">
-                  {wide && !onStats && (
+                  {!onStats && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="secondary" className="font-normal">
+                        <Button variant="ghost" className="font-normal">
                           <Columns3Icon />
                           Panels
                         </Button>
@@ -578,67 +582,66 @@ export default function App() {
             )}
 
             {!wide && (
-              <div ref={pager.bar} className="sticky top-0 z-30 -mx-4 space-y-2 bg-background px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-                <div className="flex items-center gap-2">
+              <div ref={pager.bar} className="pointer-events-none sticky top-0 z-30 -mx-4 space-y-2 px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+                <div className={cn(FLOAT, "mx-auto flex max-w-xl items-center gap-1 rounded-full p-1")}>
                   <Tabs value={page} onValueChange={(p) => pager.to(p as Page)} className="min-w-0 flex-1">
-                    <TabsList className="relative h-11 w-full">
+                    <TabsList className="relative w-full rounded-full bg-transparent p-0 group-data-[orientation=horizontal]/tabs:h-11">
                       <span
                         ref={pager.mark}
                         aria-hidden
-                        className="absolute inset-y-[3px] left-[3px] rounded-md bg-background shadow-sm transition-transform duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none dark:bg-input"
-                        style={{ ...pager.markStyle, width: `calc((100% - 6px) / ${pages.length})` }}
+                        className="absolute inset-y-0 left-0 rounded-full bg-foreground/10 transition-transform duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+                        style={{ ...pager.markStyle, width: `calc(100% / ${pages.length})` }}
                       />
                       {pages.map((p) => (
-                        <TabsTrigger key={p} value={p} className="capitalize data-[state=active]:bg-transparent group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent">
+                        <TabsTrigger key={p} value={p} className="rounded-full capitalize data-[state=active]:bg-transparent group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent">
                           {p}
                         </TabsTrigger>
                       ))}
                     </TabsList>
                   </Tabs>
-                  {isPhone && (
-                    <Pop
-                      title={onStats ? "Filter the stats" : "Filter and view"}
-                      action={
-                        <Button variant="ghost" className="h-11" disabled={!filters} onClick={resetFilters}>
-                          Reset
-                        </Button>
-                      }
-                      trigger={
-                        <Button variant="secondary" size="icon" className="relative size-11" aria-label={filters ? `Filter, ${filters} on` : "Filter"}>
-                          <SlidersHorizontalIcon />
-                          {filters > 0 && <Badge className="absolute -top-1 -right-1 h-4 min-w-4 px-1 text-[10px] tabular-nums">{filters}</Badge>}
-                        </Button>
-                      }
-                    >
-                      {onStats ? (
-                        <>
-                          <ChartsOrTables choices={choices} set={choose} className="w-full [&>*]:flex-1" />
-                          <StatsOptions choices={choices} set={choose} />
-                          <div>
-                            <p className="text-xs font-medium text-muted-foreground">Labels</p>
-                            <Labels choices={choices} set={choose} labels={labels} className="-mx-3 w-[calc(100%+1.5rem)]" />
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <Layouts value={view.layout} onPick={(layout) => set({ layout })} className="h-11 w-full [&>*]:flex-1" />
-                          {switches}
-                          <Pick title="Updates" options={KINDS} value={view.kind} onPick={(kind) => set({ kind })} />
-                          <Pick title="Sort repos" options={SORTS} value={view.sort} onPick={(sort) => set({ sort })} />
-                        </>
-                      )}
-                      <div>
-                        <p className="text-xs font-medium text-muted-foreground">Repos</p>
-                        <Picker names={names} picked={repos} onChange={pickRepos} className="-mx-3 w-[calc(100%+1.5rem)]" />
-                      </div>
-                    </Pop>
-                  )}
+                  <Pop
+                    title={onStats ? "Filter the stats" : "Filter and view"}
+                    className="w-88"
+                    action={
+                      <Button variant="ghost" className="h-11" disabled={!filters} onClick={resetFilters}>
+                        Reset
+                      </Button>
+                    }
+                    trigger={
+                      <Button variant="ghost" size="icon" className="relative size-11 rounded-full" aria-label={filters ? `Filter, ${filters} on` : "Filter"}>
+                        <SlidersHorizontalIcon />
+                        {filters > 0 && <Badge className="absolute top-0.5 right-0.5 h-4 min-w-4 px-1 text-[10px] tabular-nums">{filters}</Badge>}
+                      </Button>
+                    }
+                  >
+                    {onStats ? (
+                      <>
+                        <ChartsOrTables choices={choices} set={choose} className="w-full [&>*]:flex-1" />
+                        <StatsOptions choices={choices} set={choose} />
+                        <div>
+                          <p className="text-xs font-medium text-muted-foreground">Labels</p>
+                          <Labels choices={choices} set={choose} labels={labels} className="-mx-3 w-[calc(100%+1.5rem)]" />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <Layouts value={view.layout} onPick={(layout) => set({ layout })} className="h-11 w-full [&>*]:flex-1" />
+                        {switches}
+                        <Pick title="Updates" options={KINDS} value={view.kind} onPick={(kind) => set({ kind })} />
+                        <Pick title="Sort repos" options={SORTS} value={view.sort} onPick={(sort) => set({ sort })} />
+                      </>
+                    )}
+                    <div>
+                      <p className="text-xs font-medium text-muted-foreground">Repos</p>
+                      <Picker names={names} picked={repos} onChange={pickRepos} className="-mx-3 w-[calc(100%+1.5rem)]" />
+                    </div>
+                  </Pop>
                 </div>
-                {isPhone && ((repos.length > 0 && page !== "repos") || view.q) && (
-                  <div className="flex flex-wrap gap-2">
+                {((repos.length > 0 && page !== "repos") || view.q) && (
+                  <div className="mx-auto flex max-w-xl flex-wrap gap-2">
                     {searched}
                     {repos.length > 0 && page !== "repos" && (
-                      <Button variant="secondary" className="h-11 max-w-full" aria-label="Show all repos" onClick={() => pickRepos([])}>
+                      <Button variant="ghost" className={CHIP} aria-label="Show all repos" onClick={() => pickRepos([])}>
                         <span className="truncate">{repos.length === 1 ? short(repos[0]) : `${repos.length} repos`}</span>
                         <XIcon />
                       </Button>
@@ -749,7 +752,7 @@ const Nothing = () => <p className="px-3 py-8 text-center text-sm text-muted-for
 
 function Toggle({ text, on, disabled, onChange }: { text: ReactNode; on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
   return (
-    <Label className="flex min-h-9 items-center justify-between gap-3 font-normal max-md:min-h-11">
+    <Label className="flex min-h-9 items-center justify-between gap-3 font-normal max-lg:min-h-11">
       {text}
       <Switch checked={on} disabled={disabled} onCheckedChange={onChange} />
     </Label>

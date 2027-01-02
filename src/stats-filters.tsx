@@ -30,9 +30,9 @@ export function Periods({ choices, set, small }: Props & { small?: boolean }) {
       </Select>
     )
   return (
-    <ToggleGroup type="single" aria-label="Period" className="max-md:h-11 max-md:w-full" value={choices.period} onValueChange={(period) => period && set({ period: period as Choices["period"] })}>
+    <ToggleGroup type="single" aria-label="Period" className="max-lg:h-11 max-lg:w-full" value={choices.period} onValueChange={(period) => period && set({ period: period as Choices["period"] })}>
       {periods.map(([id, text]) => (
-        <ToggleGroupItem key={id} value={id} className="max-md:min-w-0 max-md:flex-1 max-md:px-0 max-md:text-xs">
+        <ToggleGroupItem key={id} value={id} className="max-md:text-xs max-lg:min-w-0 max-lg:flex-1 max-lg:px-0">
           {text}
         </ToggleGroupItem>
       ))}
@@ -53,7 +53,7 @@ export function LabelsButton(props: Props & { labels: string[] }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="secondary" className="max-w-52 min-w-0 font-normal" aria-label="Filter by label">
+        <Button variant="ghost" className="max-w-52 min-w-0 font-normal" aria-label="Filter by label">
           <TagIcon />
           <span className="truncate">{labels.length === 0 ? "All labels" : labels.length === 1 ? textOf(labels[0]) : `${labels.length} labels`}</span>
         </Button>
@@ -81,7 +81,7 @@ export function StatsOptions({ choices, set }: Props) {
 
 export function ChartsOrTables({ choices, set, className }: Props & { className?: string }) {
   return (
-    <ToggleGroup type="single" aria-label="Show as" className={cn("max-md:h-11", className)} value={choices.tables ? "tables" : "charts"} onValueChange={(as) => as && set({ tables: as === "tables" })}>
+    <ToggleGroup type="single" aria-label="Show as" className={cn("max-lg:h-11", className)} value={choices.tables ? "tables" : "charts"} onValueChange={(as) => as && set({ tables: as === "tables" })}>
       <ToggleGroupItem value="charts" aria-label="Charts" data-tip="Charts">
         <ChartColumnIcon />
       </ToggleGroupItem>
