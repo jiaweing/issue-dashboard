@@ -1,7 +1,7 @@
 import { AlignJustifyIcon, LayoutGridIcon, ListIcon, Rows2Icon } from "lucide-react"
 import { useSyncExternalStore } from "react"
 import { type Issue, keyOf, ownerOf, type Repo, type State, short } from "@/lib/issues"
-import { asks, countRepos, factsOf, type Hidden, needsIssues, peopleOf, type Rule, rulesIn, sift, WHOLE } from "@/lib/rules"
+import { asks, countRepos, factsOf, type Hidden, peopleOf, type Rule, rulesIn, sift, WHOLE } from "@/lib/rules"
 import { labelTest } from "@/lib/stats"
 
 export const SORTS = { open: "Most open", updatedAt: "Latest activity", opened: "Most opened today", closed: "Most closed today", name: "Name" }
@@ -125,7 +125,7 @@ export const filtersOf = (v: PanelView) => [v.state !== "all", v.accounts.length
 // The newest issues of each repo answer "what is going on". Any other question is about all open issues.
 export const looksBack = (v: PanelView) => v.sort !== "latest" || filtersOf(v) > 0
 // The same for a panel with its rules. Leaving something out asks for nothing more.
-export const isDeep = (panel: string, v: PanelView, rules: Rule[]) => (panel !== "repos" && panel !== "closed" && (looksBack(v) || asks(rulesIn(rules, panel)))) || needsIssues(rulesIn(rules, WHOLE))
+export const isDeep = (panel: string, v: PanelView, rules: Rule[]) => panel !== "repos" && panel !== "closed" && (looksBack(v) || asks(rulesIn(rules, panel)))
 
 // Shares that add up to 100. A new panel gets the average of the others.
 export function sharesOf({ panels, sizes }: Board) {
@@ -219,7 +219,7 @@ export function listsOf(data: State, view: View, views: PanelViews, { rules, now
     done.set(panel, parts)
     return parts
   }
-  const issues = (panel: string) => (panel === peek ? split(panel).hidden.list : split(panel).shown)
+  const issues = (panel: string) => (panel === peek && split(panel).hidden.list.length ? split(panel).hidden.list : split(panel).shown)
 
   // A search also keeps the repos that hold a matching issue.
   const holds = new Set(q ? [...everything, ...closed].map((i) => i.repo) : [])
@@ -241,7 +241,7 @@ export function listsOf(data: State, view: View, views: PanelViews, { rules, now
   const why = new Set(gone.flatMap((r) => out.get(r.name) ?? [...emptied.get(r.name)!]))
   const hiddenRepos: Hidden<Repo> = { list: gone, rules: Math.max(why.size, Math.min(1, gone.length)) }
   return {
-    repos: peek === "repos" ? gone : inOrder(left.filter((r) => !isEmptied(r))),
+    repos: peek === "repos" && gone.length ? gone : inOrder(left.filter((r) => !isEmptied(r))),
     issues,
     all,
     hidden: (panel) => (panel === "repos" ? hiddenRepos : split(panel).hidden),
