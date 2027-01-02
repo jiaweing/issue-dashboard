@@ -19,11 +19,7 @@ import { startMarquee } from "@/lib/marquee"
 import { useHold } from "@/lib/touch"
 import { cn } from "@/lib/utils"
 import { ALT, MOD, usePhone, type View } from "@/lib/view"
-<<<<<<< Updated upstream
-import { Avatar, Belongs, Owner } from "@/tip"
-=======
-import { Belongs, OpenCounts, Owner } from "@/tip"
->>>>>>> Stashed changes
+import { Avatar, Belongs, OpenCounts, Owner } from "@/tip"
 
 const focus = "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 
