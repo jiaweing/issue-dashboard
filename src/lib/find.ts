@@ -66,7 +66,8 @@ export function find<T>(all: readonly T[], text: string, wordsOf: (one: T) => Wo
   // Somebody who types only a sign looks for that sign.
   const plain = fold(text).trim() ? fold : lower
   const q = plain(text).trim().replace(/\s+/g, " ")
-  const words = q.split(" ")
+  // What was typed without a space, such as owner/name, belongs together.
+  const words = text.trim().split(/\s+/).map((w) => plain(w).trim()).filter(Boolean)
   const rows = all.map((one) => {
     const { name, more = [] } = wordsOf(one)
     return { one, name: plain(name), more: more.map(plain) }
