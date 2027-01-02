@@ -178,7 +178,8 @@ function OptionsPicker({ what, from: { options, failed, retry }, picked, onChang
           picked={picked}
           onChange={onChange}
           all={false}
-          // Not for the sample that shows while it loads.
+          // The sample that shows while it loads takes no focus.
+          key={o === options ? "real" : "sample"}
           autoFocus={o === options}
           what={what === "labels" ? "label" : "name"}
           textOf={(n) => n}
