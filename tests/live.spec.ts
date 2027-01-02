@@ -38,13 +38,18 @@ for (const width of [1440, 390]) {
   const isPhone = width === 390
   for (const { name, ...setup } of FILTERS)
     test(`the live number at the top is what the list has at ${width}: ${name}`, async ({ page }, info) => {
-      test.setTimeout(60_000)
+      test.setTimeout(90_000)
       await open(page, isPhone ? "/updates" : "/", width, setup)
       await expect(headline(page)).toHaveText(name === "closed" ? /^\d+ latest closes$/ : /^\d+ of \d+ open$/, { timeout: 30_000 })
       await page.screenshot({ path: info.outputPath("page.png") })
-      const more = page.locator('[data-panel="updates"]').locator("xpath=..").getByRole("button", { name: "Show more" })
-      for (let i = 0; i < 20 && (await more.count()); i++) await more.click()
-
+      // With the closed ones in between a list can hold thousands.
+      await page.evaluate(async () => {
+        const more = () => document.querySelector<HTMLElement>('[data-panel="updates"] ~ [data-more]')
+        for (let i = 0; i < 100 && more(); i++) {
+          more()!.click()
+          await new Promise((done) => setTimeout(done, 50))
+        }
+      })
       // The board goes on while this counts.
       await expect(async () => {
         const text = (await headline(page).textContent())!
@@ -61,7 +66,10 @@ for (const width of [1440, 390]) {
     await open(page, "/stats", width, { rules: ["label:priority:high"] })
     await expect(headline(page)).toHaveText(/^\d+ of \d+ open$/)
     const top = Number.parseInt((await headline(page).textContent())!)
-    await expect(page.getByText("Open now", { exact: true }).locator("xpath=following-sibling::p[1]")).toHaveText(String(top))
+    const now = page.getByText("Open now", { exact: true }).locator("xpath=following-sibling::p[1]")
+    // The skeleton has one too.
+    await expect(now).toHaveCount(1)
+    await expect(now).toHaveText(String(top))
     await page.screenshot({ path: info.outputPath("page.png") })
     await page.getByRole("button", { name: "Clear the filters" }).click()
     await expect(headline(page)).toHaveText(/^\d+ open$/)
