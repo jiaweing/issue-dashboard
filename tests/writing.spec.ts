@@ -15,7 +15,7 @@ const PREVIEW = `<div class="markdown-alert markdown-alert-tip"><p class="markdo
 type Task = { do: string; body?: string; mark?: string; title?: string; labels?: string[] }
 
 // An issue that may be changed, with one comment of your own. Nothing reaches GitHub.
-async function open(page: Page, baseURL: string, { width = 1440 } = {}) {
+async function open(page: Page, baseURL: string, { width = 1440, others = [] as string[] } = {}) {
   const tasks: Task[] = []
   const asks: { what: string; text?: string }[] = []
   await page.setViewportSize({ width, height: 800 })
@@ -33,7 +33,7 @@ async function open(page: Page, baseURL: string, { width = 1440 } = {}) {
     asks.push(ask)
     const answers: Record<string, unknown> = {
       me: { me: "me", picture: "u/1" },
-      repos: [{ name: REPO, isPrivate: false }],
+      repos: [REPO, ...others].map((name) => ({ name, isPrivate: false })),
       options: { labels: LABELS, people: ["me", "another"] },
       comment: { body: LONG },
       body: { body: LONG },
@@ -278,6 +278,42 @@ test("a new issue from a template", async ({ page, baseURL }) => {
   await text.press("ControlOrMeta+Enter")
   await expect.poll(() => tasks).toMatchObject([{ do: "create", title: "[Bug] It stops", body: "It stops", labels: ["bug"] }])
   await expect(form).toHaveCount(0)
+})
+
+test("the new issue form has the same space everywhere", async ({ page, baseURL }) => {
+  await open(page, baseURL!)
+  await page.keyboard.press("c")
+  const form = page.getByRole("dialog", { name: "New issue" })
+  const create = form.getByRole("button", { name: "Create" })
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    const title = form.getByRole("textbox", { name: "Title" })
+    await title.fill("A title")
+    await expect(async () => {
+      const at = async (el: Locator) => (await el.boundingBox())!
+      const [all, name, box, rows, last, button] = await Promise.all([form, title, form.locator("[data-writing]"), form.getByRole("button", { name: /^Repo/ }), form.getByRole("button", { name: /^Assignees/ }), create].map(at))
+      const space = width > 768 ? 20 : 16
+      for (const field of [name, box, rows]) expect([field.x - all.x, all.x + all.width - field.x - field.width].map(Math.round)).toEqual([space, space])
+      expect([box.y - name.y - name.height, rows.y - box.y - box.height].map(Math.round)).toEqual([16, 16])
+      // At the bottom right, or at the top where the keyboard of a phone does not cover it.
+      if (width > 768) {
+        expect([all.x + all.width - button.x - button.width, all.y + all.height - button.y - button.height].map(Math.round)).toEqual([20, 20])
+        expect(Math.round(button.y - last.y - last.height)).toBe(16)
+      } else expect(name.y - button.y - button.height).toBeGreaterThanOrEqual(4)
+    }).toPass()
+  }
+})
+
+test("the repo that is typed comes first", async ({ page, baseURL }) => {
+  await open(page, baseURL!, { others: ["titantf/.github", "titantf/games", "titantf/titan", "titantf/titan-maps", "other/my-titan"] })
+  await page.keyboard.press("c")
+  await page.getByRole("dialog", { name: "New issue" }).getByRole("button", { name: /^Repo/ }).click()
+  const picker = page.getByRole("dialog", { name: "New issue in" })
+  const search = picker.getByRole("combobox", { name: "Search repos" })
+  await search.fill("titan")
+  await expect(picker.getByRole("option")).toHaveText([/^titantitantf/, /^titan-maps/, /^my-titan/, /^\.github/, /^games/])
+  await search.press("Enter")
+  await expect(page.getByRole("dialog", { name: "New issue" }).getByRole("button", { name: /^Repo/ })).toContainText("titan")
 })
 
 test("on a phone", async ({ page, baseURL }) => {

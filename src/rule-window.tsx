@@ -1,9 +1,9 @@
-import { ArrowLeftIcon, PencilIcon, PlusIcon, XIcon } from "lucide-react"
-import { type ReactNode, useMemo, useState } from "react"
+import { PencilIcon, PlusIcon, XIcon } from "lucide-react"
+import { useMemo, useState } from "react"
 import { Picker } from "@/board"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { Drawer, DrawerContent } from "@/components/ui/drawer"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
@@ -15,6 +15,7 @@ import { type Issue, ownerOf, type Repo, short } from "@/lib/issues"
 import { canBeNone, type Cond, factOfLabel, factsOf, type Field, FIELDS, type Group, hashOf, isGroup, isTime, MAX, newId, opOf, opsOf, type Part, peopleOf, print, privateIn, readRule, type Rule, sift, spanOf, titleOfRule, UNITS, valueText, WHOLE, withOp } from "@/lib/rules"
 import { cn } from "@/lib/utils"
 import { type Board, LISTS, nameOf, repoOf, usePhone } from "@/lib/view"
+import { Frame } from "@/parts"
 
 // Every rule of the board, and the builder for one of them.
 
@@ -66,24 +67,6 @@ function Body({ at, onClose, ...rest }: BodyProps) {
   return <Editor key={draft.id} {...rest} rule={draft} isShared={!!at.isShared} onBack={at.rule ? undefined : () => setDraft(null)} onDone={at.rule ? onClose : () => setDraft(null)} />
 }
 
-function Frame({ title, action, onBack, children }: { title: string; action?: ReactNode; onBack?: () => void; children: ReactNode }) {
-  const Title = usePhone() ? DrawerTitle : DialogTitle
-  return (
-    <>
-      <div className="flex min-h-11 shrink-0 items-center gap-1 px-4 md:pt-2">
-        {onBack && (
-          <Button variant="ghost" size="icon" className="-ml-2 max-md:size-11" aria-label="Back" onClick={onBack}>
-            <ArrowLeftIcon />
-          </Button>
-        )}
-        <Title className="min-w-0 flex-1 truncate text-base leading-normal">{title}</Title>
-        {action}
-      </div>
-      <DrawerBody className="space-y-4 px-4 pt-1 pb-[max(1rem,env(safe-area-inset-bottom))]">{children}</DrawerBody>
-    </>
-  )
-}
-
 const placeName = (layout: Board, place: string) => (place === WHOLE ? "Whole board" : nameOf(layout, place))
 
 type ListProps = Omit<BodyProps, "at" | "onClose"> & { place: string; onEdit: (rule: Rule) => void }
@@ -92,6 +75,7 @@ function List({ rules, onRules, layout, place, onEdit }: ListProps) {
   const isHere = (rule: Rule) => rule.in.includes(WHOLE) || rule.in.includes(place)
   return (
     <Frame
+      className="space-y-4"
       title={place === WHOLE ? "Rules" : `Rules for ${placeName(layout, place)}`}
       action={
         <Button variant="ghost" className="max-md:h-11" disabled={rules.length >= MAX.rules} onClick={() => onEdit(draftOf(place))}>
@@ -193,6 +177,7 @@ function Editor({ rule, rules, onRules, layout, repos, issues, path, isShared, o
   const panels = [...new Set([...Object.keys(LISTS), ...layout.panels.filter(repoOf), ...places.filter((p) => p !== WHOLE)])]
   return (
     <Frame
+      className="space-y-4"
       title={isShared ? "A shared rule" : isNew ? "New rule" : "Edit rule"}
       onBack={onBack}
       action={
@@ -400,7 +385,7 @@ function Values({ cond: { field, values }, repos, issues, onChange, onBack }: { 
   const isRepo = field === "repo"
   const isFace = isRepo || ["owner", "assignee", "author", "person"].includes(field)
   return (
-    <Frame title={FIELDS[field]} onBack={onBack}>
+    <Frame title={FIELDS[field]} onBack={onBack} className="space-y-4">
       {canBeNone(field) && (
         <label className="flex min-h-11 items-center justify-between gap-3 text-sm md:min-h-9">
           None

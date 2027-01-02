@@ -20,6 +20,26 @@ import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
 import { Avatar } from "@/tip"
 
+// What is in a window: its name, then the content, with the same space on every side. `footer` stays below content that scrolls.
+export function Frame({ title, action, footer, onBack, className, children }: { title: string; action?: ReactNode; footer?: ReactNode; onBack?: () => void; className?: string; children: ReactNode }) {
+  const Title = usePhone() ? DrawerTitle : DialogTitle
+  return (
+    <>
+      <div className="flex min-h-11 shrink-0 items-center gap-1 px-4 md:min-h-12.5 md:px-5 md:pt-3.5">
+        {onBack && (
+          <Button variant="ghost" size="icon" className="-ml-2 max-md:size-11" aria-label="Back" onClick={onBack}>
+            <ArrowLeftIcon />
+          </Button>
+        )}
+        <Title className="min-w-0 flex-1 truncate text-base leading-normal">{title}</Title>
+        {action}
+      </div>
+      <DrawerBody className={cn("px-4 pt-1.5 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-5 md:pt-2.5", footer ? "md:pb-1" : "md:pb-5", className)}>{children}</DrawerBody>
+      {footer && <div className="flex shrink-0 justify-end gap-2 px-4 pt-3 pb-4 md:px-5 md:pb-5">{footer}</div>}
+    </>
+  )
+}
+
 type PopProps = { title: string; trigger: ReactNode; action?: ReactNode; onBack?: () => void; open?: boolean; onOpenChange?: (open: boolean) => void; align?: "start" | "end"; className?: string; children: ReactNode }
 
 // A popover with a mouse, a drawer on phones.

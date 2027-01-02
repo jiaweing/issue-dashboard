@@ -1,10 +1,10 @@
-import { ArrowLeftIcon, ChevronRightIcon, CircleCheckIcon, CircleSlashIcon, CopyIcon, ExternalLinkIcon, RotateCwIcon } from "lucide-react"
-import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react"
+import { ChevronRightIcon, CircleCheckIcon, CircleSlashIcon, CopyIcon, ExternalLinkIcon, RotateCwIcon } from "lucide-react"
+import { type FormEvent, useEffect, useMemo, useState } from "react"
 import { Skeleton } from "skullet/react"
 import { Picker } from "@/board"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { Drawer, DrawerContent } from "@/components/ui/drawer"
 import { Input } from "@/components/ui/input"
 import { type Asking, ask, closeIssues, createIssue, deleteComment, draftOf, openWindow, type Options, readOptions, readTemplates, type Reason, rerun, type Run, setDraft, setLabels, setPeople, useActions, useDraft } from "@/lib/actions"
 import { ago, type Issue, short, type Target } from "@/lib/issues"
@@ -13,12 +13,15 @@ import { isStroke } from "@/lib/shortcuts"
 import { readTemplate, type Template } from "@/lib/templates"
 import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
+import { Frame } from "@/parts"
 import { WritingBox } from "@/writing-box"
 import { InsertDrawer } from "@/writing-menu"
 
 const shut = () => openWindow(null)
 // Short ones are as high as their content.
 const SHORT = ["close", "delete"]
+// A list brings its own space.
+const LIST = "pt-0 pb-2 md:pt-0 md:pb-2"
 const line = "h-11 w-full justify-start gap-3 px-3 font-normal [&_svg]:text-muted-foreground"
 
 // Escape ends the preview of a text first.
@@ -70,23 +73,6 @@ function Body({ asking, listed, onOpen }: { asking: Asking; listed: Issue[]; onO
   return <Runs repo={asking.repo} />
 }
 
-function Frame({ title, action, onBack, className, children }: { title: string; action?: ReactNode; onBack?: () => void; className?: string; children: ReactNode }) {
-  const Title = usePhone() ? DrawerTitle : DialogTitle
-  return (
-    <>
-      <div className="flex min-h-11 shrink-0 items-center gap-1 px-4 md:pt-2">
-        {onBack && (
-          <Button variant="ghost" size="icon" className="-ml-2 max-md:size-11" aria-label="Back" onClick={onBack}>
-            <ArrowLeftIcon />
-          </Button>
-        )}
-        <Title className="min-w-0 flex-1 truncate text-base leading-normal">{title}</Title>
-        {action}
-      </div>
-      <DrawerBody className={cn("px-4 pb-[max(1rem,env(safe-area-inset-bottom))]", className)}>{children}</DrawerBody>
-    </>
-  )
-}
 const Act = ({ text, id, disabled, onClick }: { text: string; id?: KeyId; disabled?: boolean; onClick: () => void }) => (
   <Button size="sm" className="max-md:h-11" {...(id && { "data-tip": text, ...keyHint(id) })} disabled={disabled} onClick={onClick}>
     {text}
@@ -114,7 +100,7 @@ function Close({ issues, comment, then, listed }: Extract<Asking, { what: "close
   }
   return (
     <Frame title={`${comment ? "Comment and close" : "Close"} ${nameOf(open)}`}>
-      <div className="-mx-2">
+      <div className="-mx-3">
         <Button variant="ghost" className={line} onClick={() => run("completed")}>
           <CircleCheckIcon />
           Completed
@@ -230,7 +216,7 @@ function Choose({ what, issues }: { what: "labels" | "people"; issues: Issue[] }
     <Frame
       title={`${what === "labels" ? "Labels of" : "Assign"} ${nameOf(issues)}`}
       action={<Act text="Save" id="send" disabled={!canSave} onClick={save} />}
-      className="pb-2"
+      className={LIST}
     >
       <div
         onKeyDownCapture={(e) => {
@@ -259,7 +245,7 @@ function ChooseOne({ kind, issues }: { kind: "priority" | "type"; issues: Issue[
     setLabels(issues, labels!.filter((l) => l.name === name), [...new Set(issues.flatMap(before))].filter((n) => n !== name))
   }
   return (
-    <Frame title={`${kind === "priority" ? "Priority" : "Type"} of ${nameOf(issues)}`} className="pb-2">
+    <Frame title={`${kind === "priority" ? "Priority" : "Type"} of ${nameOf(issues)}`} className={LIST}>
       {labels && !labels.length ? (
         <p className="py-6 text-center text-sm text-pretty text-muted-foreground">
           {issues.every((i) => i.repo === issues[0].repo) ? short(issues[0].repo) : "One of these repos"} has no labels that begin with “{kind}:”.
@@ -274,7 +260,7 @@ function ChooseOne({ kind, issues }: { kind: "priority" | "type"; issues: Issue[
 function Delete({ target, comment }: { target: Target; comment: number }) {
   return (
     <Frame title="Delete this comment?">
-      <div className="flex gap-2 pt-2 md:justify-end">
+      <div className="flex gap-2 md:justify-end">
         <Button variant="ghost" className="max-md:h-11 max-md:flex-1" onClick={shut}>
           Cancel
         </Button>
@@ -319,6 +305,7 @@ const BLANK: Template = { id: "", name: "Blank issue", about: "", title: "", bod
 
 function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => void }) {
   const { repos } = useActions()
+  const phone = usePhone()
   const [repo, setRepo] = useState(first)
   const [page, setPage] = useState<"form" | "repo" | "template" | "labels" | "people">(first ? "form" : "repo")
   // Labels and people of a draft belong to its repo.
@@ -368,7 +355,7 @@ function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => 
 
   if (page === "repo")
     return (
-      <Frame title="New issue in" onBack={repo ? back : undefined} className="pb-2">
+      <Frame title="New issue in" onBack={repo ? back : undefined} className={LIST}>
         <Picker
           names={names}
           picked={repo ? [repo] : []}
@@ -390,7 +377,7 @@ function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => 
     )
   if (page === "template")
     return (
-      <Frame title="Template" onBack={back} className="px-2 pb-2">
+      <Frame title="Template" onBack={back} className={cn(LIST, "px-1 md:px-2")}>
         {[...templates, BLANK].map((t) => (
           <Button key={t.id} variant="ghost" className={cn(line, "h-auto min-h-11 py-2 whitespace-normal")} onClick={() => start(t)}>
             <span className="min-w-0 flex-1 text-left wrap-anywhere">
@@ -403,7 +390,7 @@ function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => 
     )
   if (page !== "form")
     return (
-      <Frame title={page === "labels" ? "Labels" : "Assignees"} onBack={back} className="pb-2">
+      <Frame title={page === "labels" ? "Labels" : "Assignees"} onBack={back} className={LIST}>
         <OptionsPicker what={page} from={from} picked={page === "labels" ? labels : people} onChange={page === "labels" ? setLabelNames : setPeopleNames} />
       </Frame>
     )
@@ -413,8 +400,10 @@ function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => 
     { to: "labels", text: "Labels", value: labels.join(", ") },
     { to: "people", text: "Assignees", value: people.join(", ") },
   ] as const
+  const create = <Act text={busy ? "Creating" : "Create"} id="send" disabled={busy || !title.trim()} onClick={save} />
   return (
-    <Frame title="New issue" action={<Act text={busy ? "Creating" : "Create"} disabled={busy || !title.trim()} onClick={save} />} className="space-y-2">
+    // At the top of a phone, where the keyboard never covers it.
+    <Frame title="New issue" action={phone && create} footer={!phone && create} className="space-y-4">
       <Input
         autoFocus
         aria-label="Title"
@@ -431,9 +420,9 @@ function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => 
         }}
       />
       <WritingBox repo={repo} label="Description" placeholder="Description" fieldClass="min-h-32" disabled={busy} value={body} onChange={(to) => setDraft("new body", to)} onSend={save} />
-      <div className="-mx-2">
+      <div>
         {rows.map((r) => (
-          <Button key={r.to} variant="ghost" className={cn(line, "px-2 has-[>svg]:px-2 md:h-9")} disabled={busy} onClick={() => setPage(r.to)}>
+          <Button key={r.to} variant="ghost" className={cn(line, "has-[>svg]:px-3 md:h-9")} disabled={busy} onClick={() => setPage(r.to)}>
             {r.text}
             <span className="ml-auto min-w-0 truncate text-muted-foreground">{r.value || "None"}</span>
             <ChevronRightIcon />

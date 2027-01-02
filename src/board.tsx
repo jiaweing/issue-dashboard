@@ -10,6 +10,7 @@ import { Tags } from "@/issue-panel"
 import { closeIssues, openWindow, type Reason, reopenIssues, setTitle, useActions, useMayWrite } from "@/lib/actions"
 import { countLink } from "@/lib/count"
 import { ago, type Issue, isPlainClick, keyOf, ownerOf, pathOf, type Repo, short } from "@/lib/issues"
+import { find } from "@/lib/find"
 import { type KeyId, keyHint, textOfKey } from "@/lib/keys"
 import { useSettings } from "@/lib/settings"
 import { startMarquee } from "@/lib/marquee"
@@ -571,7 +572,7 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
   const shift = useRef(false)
   const alt = useRef(false)
   const anchor = useRef("")
-  const shown = names.filter((n) => n.toLowerCase().includes(q.trim().toLowerCase()))
+  const shown = find(names, q, (n) => ({ name: textOf(n), more: [n, noteOf(n)] })).map((f) => f.one)
   const free = shown.filter((n) => !out.includes(n))
   const everything = free.length > 0 && free.every((n) => picked.includes(n))
   const all = () => onChange(everything ? picked.filter((n) => !shown.includes(n)) : [...new Set([...picked, ...free])])
