@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ago, type Answer, type Detail, type Issue, type State, type Target } from "@/lib/issues"
-import { GitHubError, readAccounts, readIssue, readToken } from "@/lib/github"
+import { GitHubError, isKnown, readAccounts, readIssue } from "@/lib/github"
 import { useSettings } from "@/lib/settings"
 import { type Row, rowsOf } from "@/lib/stats"
 
@@ -130,7 +130,7 @@ export function useIssues(board: string) {
     function plan() {
       clearTimeout(timer)
       const wanted = Number(settings.current.speed) * 1000
-      const least = readNames ? (readToken() ? OWN_MS : VISITOR_MS) : version.endsWith("-public") ? VISITOR_MS : OWN_MS
+      const least = readNames ? (isKnown() ? OWN_MS : VISITOR_MS) : version.endsWith("-public") ? VISITOR_MS : OWN_MS
       if (closedUntil) return void (timer = window.setTimeout(ask, Math.max(1_000, closedUntil - Date.now() + 1_000)))
       // By hand still keeps the "ago" times right.
       timer = window.setTimeout(wanted ? ask : () => (tick((n) => n + 1), plan()), wanted ? Math.max(wanted, least) : 30_000)

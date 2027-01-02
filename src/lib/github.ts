@@ -1,13 +1,18 @@
+import { COMMENTS, REPOS } from "../../queries.mjs"
 import type { Detail, Issue, Repo, State, Tag, Target } from "@/lib/issues"
+import { canLogin, forgetLogin, isLoggedIn } from "@/lib/login"
 
-// Reads any account straight from GitHub, in the browser of the visitor. No server of ours is involved.
-// Without a token GitHub allows 60 questions an hour and 10 searches a minute, so the slow parts are asked rarely.
+// Reads any account from GitHub, in the browser of the visitor. Only for somebody who is logged in, the questions go through
+// our server, which adds the login. Without a login or a token GitHub allows 60 questions an hour and 10 searches a minute, so the slow parts are asked rarely.
 
 const API = "https://api.github.com"
 const TOKEN = "issues-token"
 const SNIPPET = 240
 export const readToken = () => localStorage.getItem(TOKEN) ?? ""
 export const saveToken = (token: string) => (token ? localStorage.setItem(TOKEN, token) : localStorage.removeItem(TOKEN))
+
+// Whether GitHub knows who asks. Then it answers far more often, and shows what that account may see.
+export const isKnown = () => isLoggedIn() || !!readToken()
 
 export class GitHubError extends Error {
   constructor(
@@ -25,14 +30,15 @@ let coreLeft = 60
 type Ask = { accept?: string; cache?: RequestCache; signal?: AbortSignal; query?: string; variables?: unknown }
 // biome-ignore lint/suspicious/noExplicitAny: GitHub's answers are read field by field.
 async function ask(path: string, { accept = "application/vnd.github+json", cache, signal, query, variables }: Ask = {}): Promise<any> {
-  const token = readToken()
+  const mine = isLoggedIn()
+  const token = mine ? "" : readToken()
   const limit = AbortSignal.timeout(20_000)
   let res: Response
   try {
-    res = await fetch(API + path, {
+    res = await fetch((mine ? "/api/github" : API) + path, {
       method: query ? "POST" : "GET",
       cache,
-      headers: { accept, ...(token && { authorization: `Bearer ${token}` }) },
+      headers: { accept, ...(token && { authorization: `Bearer ${token}` }), ...(mine && query && { "content-type": "application/json" }) },
       body: query && JSON.stringify({ query, variables }),
       signal: signal ? AbortSignal.any([signal, limit]) : limit,
     })
@@ -45,6 +51,10 @@ async function ask(path: string, { accept = "application/vnd.github+json", cache
     const body = await res.json()
     if (query && !body.data) throw new GitHubError("down", "GitHub is not answering")
     return query ? body.data : body
+  }
+  if (res.status === 401 && mine) {
+    forgetLogin()
+    throw new GitHubError("token", "You were logged out")
   }
   if (res.status === 401) throw new GitHubError("token", "GitHub refused the token")
   if (res.status === 429 || (res.status === 403 && (left === "0" || res.headers.has("retry-after")))) {
@@ -62,7 +72,7 @@ export function namesIn(text: string) {
     .split(/[\s,+]+/)
     .map((part) => part.replace(/^(https?:\/\/)?(www\.)?github\.com\//i, "").replace(/^@/, "").split("/")[0])
     .filter((name) => /^[a-z\d][a-z\d-]{0,38}$/i.test(name))
-  return [...new Map(names.map((n) => [n.toLowerCase(), n])).values()].slice(0, 5)
+  return [...new Map(names.map((n) => [n.toLowerCase(), n])).values()].slice(0, 10)
 }
 
 // The names as GitHub writes them. Throws for a name that does not exist.
@@ -116,7 +126,7 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
   let reposAt = 0
   let total: State["total"]
   let totalAt = 0
-  const keep = () => (readToken() ? 300_000 : 600_000)
+  const keep = () => (isKnown() ? 300_000 : 600_000)
   // A board that was open a moment ago goes on with its numbers, because GitHub counts every question.
   // Not with repos that only came from the issues, because the limit was reached before GitHub listed them. Those have no picture.
   if (last && Date.now() - lastAt < keep() && last.repos.some((r) => r.picture)) {
@@ -131,13 +141,12 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
 
   async function readRepos() {
     const found: typeof repos = []
-    if (readToken()) {
+    if (isKnown()) {
       for (const login of names) {
         let after: string | null = null
         do {
           const { repositoryOwner } = await ask("/graphql", {
-            query: `query($login: String!, $after: String) { repositoryOwner(login: $login) { repositories(first: 100, after: $after, isArchived: false, ownerAffiliations: [OWNER]) {
-              pageInfo { hasNextPage endCursor } nodes { nameWithOwner url isPrivate owner { avatarUrl } hasIssuesEnabled issues(states: OPEN) { totalCount } } } } }`,
+            query: REPOS,
             variables: { login, after },
           })
           const page = repositoryOwner?.repositories
@@ -197,11 +206,11 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
   async function readComments(found: Found[]) {
     const wanted = found.filter((i) => i.comments > 0 && comments.get(i.html_url)?.at !== i.updated_at)
     if (!wanted.length) return
-    if (readToken()) {
+    if (isKnown()) {
       for (let at = 0; at < wanted.length; at += 100) {
         const part = wanted.slice(at, at + 100)
         const { nodes } = await ask("/graphql", {
-          query: `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Issue { url comments(last: 1) { nodes { author { login avatar_url: avatarUrl } createdAt bodyText } } } } }`,
+          query: COMMENTS,
           variables: { ids: part.map((i) => i.node_id) },
         })
         part.forEach((i, n) => {
@@ -231,7 +240,7 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
 
   // `show` gets what is there already during the first look at an account, which takes a while.
   return async function look(show?: (state: State) => void): Promise<State> {
-    const token = !!readToken()
+    const known = isKnown()
     const midnight = new Date().setHours(0, 0, 0, 0)
     const since = `${new Date(midnight).toISOString().slice(0, 19)}Z`
     // First in line, so they still get through when GitHub's limit is nearly reached.
@@ -239,7 +248,7 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
     const reading = reposAt ? null : tryRepos()
     // Who waits for it gets the error below.
     reading?.catch(() => {})
-    const counting = Date.now() - totalAt > (token ? 60_000 : 120_000) ? readTotal(since).catch(() => {}) : null
+    const counting = Date.now() - totalAt > (known ? 60_000 : 120_000) ? readTotal(since).catch(() => {}) : null
     const [updated, closed] = await asked
     const change = `${updated.items[0]?.html_url} ${updated.items[0]?.state} ${updated.total_count}`
     const old = Date.now() - reposAt
@@ -249,7 +258,7 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
       if (show && !reposAt) show(build())
       await reading
       show?.(build())
-    } else if (old > keep() || (change !== newest && old > 60_000 && (token || coreLeft > 20))) await tryRepos().catch(() => {})
+    } else if (old > keep() || (change !== newest && old > 60_000 && (known || coreLeft > 20))) await tryRepos().catch(() => {})
     newest = change
     await counting
     await readComments([...new Map([...updated.items, ...closed.items].map((i) => [i.html_url, i])).values()]).catch(() => {})
@@ -276,8 +285,8 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
       })
       const today = (time: string | null) => !!time && Date.parse(time) >= midnight
       const inRepo = (list: Found[], name: string) => list.filter((i) => repoOf(i) === name)
-      const known = new Set(repos.map((r) => r.name))
-      const missing = [...new Set(all.map(repoOf))].filter((name) => !known.has(name)).map((name) => ({ name, url: `https://github.com/${name}`, isPrivate: false, open: inRepo(updated.items, name).filter((i) => i.state === "open").length }))
+      const listed = new Set(repos.map((r) => r.name))
+      const missing = [...new Set(all.map(repoOf))].filter((name) => !listed.has(name)).map((name) => ({ name, url: `https://github.com/${name}`, isPrivate: false, open: inRepo(updated.items, name).filter((i) => i.state === "open").length }))
       return {
         repos: [...repos, ...missing]
           .map((r) => {
@@ -289,9 +298,9 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
         closed: closed.items.map(toIssue).sort((a, b) => b.closedAt!.localeCompare(a.closedAt!)),
         total,
         note: behind
-          ? "GitHub answers only so many questions an hour, so the numbers per repo are behind. A token solves that."
+          ? `GitHub answers only so many questions an hour, so the numbers per repo are behind. ${canLogin() ? "Logging in" : "A token"} solves that.`
           : inexact
-            ? "The numbers per repo include pull requests. A token makes them exact."
+            ? `The numbers per repo include pull requests. ${canLogin() ? "Logging in" : "A token"} makes them exact.`
             : undefined,
       }
     }

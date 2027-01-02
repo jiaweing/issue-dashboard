@@ -2,8 +2,13 @@
 // Visitors see public repos. A device that opened the private link once sees all of them.
 // One issue with its comments is asked from the PC over a socket that the PC keeps open.
 // Changes on GitHub go the same way, and only from a device that sees all repos.
+// Somebody who logs in with GitHub reads and changes what their own account may, see login.js. The owner of the board sees all repos.
 import { DurableObject } from "cloudflare:workers"
 import { check } from "../actions.mjs"
+import { QUERIES } from "../queries.mjs"
+import { canLogin, finishLogin, keepCookie, Login, logout, mayRead, passOn, same, startLogin, visitorOf } from "./login.js"
+
+export { Login }
 
 const WATCH_MS = 45_000
 const KEEP_MS = 60_000
@@ -142,86 +147,147 @@ export class Board extends DurableObject {
   }
 }
 
-async function same(a, b) {
-  if (!a || !b) return false
-  const hash = (s) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))
-  const [x, y] = await Promise.all([hash(a), hash(b)])
-  return crypto.subtle.timingSafeEqual(x, y)
-}
-
 const json = (body, init = {}) =>
   new Response(typeof body === "string" ? body : JSON.stringify(body), {
     ...init,
-    headers: { "content-type": "application/json", "cache-control": "private, no-store", "x-robots-tag": "noindex", ...init.headers },
+    headers: withDefaults(init.headers),
   })
+function withDefaults(more) {
+  const headers = new Headers(more)
+  for (const [name, value] of Object.entries({ "content-type": "application/json", "cache-control": "private, no-store", "x-robots-tag": "noindex" })) if (!headers.has(name)) headers.set(name, value)
+  return headers
+}
+
+// GitHub does not say whether a login still counts. Nobody gets a smaller answer for that, only a later one.
+class Away extends Error {}
+
+// What a page sent to be changed on GitHub: { wanted }, or the status that turns it down.
+async function readWanted(req) {
+  if (!/^application\/json\b/.test(req.headers.get("content-type") ?? "")) return { status: 415 }
+  const text = await req.text()
+  if (text.length > MAX_BODY) return { status: 413 }
+  try {
+    const wanted = check(JSON.parse(text))
+    return wanted ? { wanted } : { status: 400 }
+  } catch {
+    return { status: 400 }
+  }
+}
 
 export default {
-  async fetch(req, env) {
-    const url = new URL(req.url)
-    const board = env.BOARD.get(env.BOARD.idFromName("main"))
-    const seesAll = () => same(/(?:^|;\s*)view=([^;]+)/.exec(req.headers.get("cookie") ?? "")?.[1], env.VIEW_KEY)
-    const isPc = async () => !!env.PUSH_KEY && same(req.headers.get("authorization") ?? "", `Bearer ${env.PUSH_KEY}`)
+  fetch: (req, env) =>
+    answer(req, env).catch((e) => {
+      if (e instanceof Away) return json({ ok: false }, { status: 503 })
+      throw e
+    }),
+}
 
-    if (url.pathname === "/api/state" && req.method === "GET") {
-      return json(await board.read(await seesAll(), url.searchParams.get("v")))
+async function answer(req, env) {
+  const url = new URL(req.url)
+  const board = env.BOARD.get(env.BOARD.idFromName("main"))
+  const isOurs = req.headers.get("origin") === url.origin
+  const hasKey = () => same(/(?:^|;\s*)view=([^;]+)/.exec(req.headers.get("cookie") ?? "")?.[1], env.VIEW_KEY)
+  const visitor = async () => {
+    const found = await visitorOf(req, env)
+    if (found.away) throw new Away()
+    return found
+  }
+  const isOwner = (user) => !!env.OWNER_ID && String(user?.id) === env.OWNER_ID
+  const seesAll = async () => (await hasKey()) || isOwner((await visitor()).user)
+  const isPc = async () => !!env.PUSH_KEY && same(req.headers.get("authorization") ?? "", `Bearer ${env.PUSH_KEY}`)
+
+  if (url.pathname === "/api/state" && req.method === "GET") {
+    return json(await board.read(await seesAll(), url.searchParams.get("v")))
+  }
+  if (url.pathname === "/api/issue" && req.method === "GET") {
+    const [repo, number, before, at] = ["repo", "number", "before", "at"].map((k) => url.searchParams.get(k) ?? "")
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[1-9]\d{0,8}$/.test(number) || !/^[\w=+/:-]{0,200}$/.test(before) || !/^[\dTZ:.-]{0,30}$/.test(at)) {
+      return json({ ok: false }, { status: 400 })
     }
-    if (url.pathname === "/api/issue" && req.method === "GET") {
-      const [repo, number, before, at] = ["repo", "number", "before", "at"].map((k) => url.searchParams.get(k) ?? "")
-      if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[1-9]\d{0,8}$/.test(number) || !/^[\w=+/:-]{0,200}$/.test(before) || !/^[\dTZ:.-]{0,30}$/.test(at)) {
-        return json({ ok: false }, { status: 400 })
-      }
-      const answer = await board.issue(await seesAll(), repo, Number(number), before, at)
-      return answer.status === 200 ? json(answer.body) : json({ ok: false }, { status: answer.status })
+    const answer = await board.issue(await seesAll(), repo, Number(number), before, at)
+    return answer.status === 200 ? json(answer.body) : json({ ok: false }, { status: answer.status })
+  }
+  if (url.pathname === "/api/do" && req.method === "POST") {
+    if (!isOurs || !(await seesAll())) return json({ ok: false }, { status: 403 })
+    const { wanted, status: refused } = await readWanted(req)
+    if (!wanted) return json({ ok: false }, { status: refused })
+    const { status, body } = await board.act(wanted.job ?? wanted)
+    return json(body ?? { ok: false }, { status })
+  }
+
+  if (canLogin(env)) {
+    if (url.pathname === "/api/login" && req.method === "GET") return startLogin(req, env)
+    if (url.pathname === "/api/login/done" && req.method === "GET") return finishLogin(req, env)
+    if (url.pathname === "/api/me" && req.method === "GET") {
+      const { user } = await visitor()
+      const me = user && { login: user.login, picture: user.picture, accounts: user.accounts, owner: isOwner(user) }
+      const manage = env.GITHUB_APP ? `https://github.com/apps/${env.GITHUB_APP}/installations/new` : ""
+      return json({ can: true, me: me ?? null, manage }, me && { headers: { "set-cookie": keepCookie(req) } })
     }
-    if (url.pathname === "/api/do" && req.method === "POST") {
-      if (!(await seesAll()) || req.headers.get("origin") !== url.origin) return json({ ok: false }, { status: 403 })
-      if (!/^application\/json\b/.test(req.headers.get("content-type") ?? "")) return json({ ok: false }, { status: 415 })
-      const text = await req.text()
-      if (text.length > MAX_BODY) return json({ ok: false }, { status: 413 })
-      let wanted = null
-      try {
-        wanted = check(JSON.parse(text))
-      } catch {
-        // Not JSON.
-      }
-      if (!wanted) return json({ ok: false }, { status: 400 })
-      const { status, body } = await board.act(wanted.job ?? wanted)
+    if (url.pathname === "/api/my/do" && req.method === "POST") {
+      if (!isOurs) return json({ ok: false }, { status: 403 })
+      const { user, session } = await visitor()
+      if (!user) return json({ ok: false }, { status: 401 })
+      const { wanted, status: refused } = await readWanted(req)
+      if (!wanted) return json({ ok: false }, { status: refused })
+      const { status, body } = await session.act(wanted)
       return json(body ?? { ok: false }, { status })
     }
-    if (url.pathname === "/api/unlock" && req.method === "POST") {
-      const { key } = await req.json().catch(() => ({}))
-      if (!(await same(String(key ?? ""), env.VIEW_KEY))) return json({ ok: false }, { status: 403 })
-      return json({ ok: true }, { headers: { "set-cookie": `view=${env.VIEW_KEY}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict` } })
+    if (url.pathname.startsWith("/api/github/")) {
+      const path = url.pathname.slice("/api/github".length)
+      const asks = path === "/graphql" && req.method === "POST"
+      if (asks ? !isOurs : !(req.method === "GET" && mayRead(path))) return json({ ok: false }, { status: 403 })
+      let body
+      if (asks) {
+        const { query, variables } = await req.json().catch(() => ({}))
+        if (!QUERIES.includes(query)) return json({ ok: false }, { status: 403 })
+        body = JSON.stringify({ query, variables })
+      }
+      const who = await visitor()
+      if (!who.user) return json({ ok: false }, { status: 401 })
+      return passOn(path + url.search, who, { accept: req.headers.get("accept"), body })
     }
-    if (url.pathname === "/api/push" && req.method === "POST") {
-      if (!(await isPc())) return json({ ok: false }, { status: 401 })
-      return json(await board.push(await req.json()))
-    }
-    if (url.pathname === "/api/history" && req.method === "GET") {
-      const text = await board.readPast(await seesAll())
-      return text ? json(text) : json({ ok: false }, { status: 404 })
-    }
-    if (url.pathname === "/api/history" && req.method === "PUT") {
-      if (!(await isPc())) return json({ ok: false }, { status: 401 })
-      const [who, v] = [url.searchParams.get("for"), url.searchParams.get("v")]
-      if (!["all", "open"].includes(who) || !/^[\da-f]{16}$/.test(v ?? "")) return json({ ok: false }, { status: 400 })
-      // The PC already left private repos out of "open". Reading the text here would cost more time than a free Worker has.
-      await board.keepPast(who, v, await req.text())
-      return json({ ok: true })
-    }
-    if (url.pathname === "/api/live") {
-      if (!(await isPc())) return json({ ok: false }, { status: 401 })
-      if (req.headers.get("upgrade") !== "websocket") return json({ ok: false }, { status: 426 })
-      return board.fetch(req)
-    }
-    if (url.pathname === "/manifest.webmanifest") {
-      const manifest = await (await env.ASSETS.fetch(new Request(url))).json()
-      // An app from Safari starts without the cookies of Safari, so it unlocks itself on its first start.
-      const isSafari = /Safari/.test(req.headers.get("user-agent") ?? "") && !/Chrome|Chromium|Android/.test(req.headers.get("user-agent") ?? "")
-      if (isSafari && (await seesAll())) manifest.start_url = `/#key=${env.VIEW_KEY}`
-      return json(manifest, { headers: { "content-type": "application/manifest+json" } })
-    }
-    if (url.pathname.startsWith("/api/")) return json({ ok: false }, { status: 404 })
-    return env.ASSETS.fetch(req)
-  },
+  }
+  // Also where nobody can log in: this device forgets the private link.
+  if (url.pathname === "/api/logout" && req.method === "POST") {
+    if (!isOurs) return json({ ok: false }, { status: 403 })
+    const headers = new Headers({ "set-cookie": "view=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict" })
+    headers.append("set-cookie", await logout(req, env))
+    return json({ ok: true }, { headers })
+  }
+  if (url.pathname === "/api/unlock" && req.method === "POST") {
+    const { key } = await req.json().catch(() => ({}))
+    if (!(await same(String(key ?? ""), env.VIEW_KEY))) return json({ ok: false }, { status: 403 })
+    return json({ ok: true }, { headers: { "set-cookie": `view=${env.VIEW_KEY}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict` } })
+  }
+  if (url.pathname === "/api/push" && req.method === "POST") {
+    if (!(await isPc())) return json({ ok: false }, { status: 401 })
+    return json(await board.push(await req.json()))
+  }
+  if (url.pathname === "/api/history" && req.method === "GET") {
+    const text = await board.readPast(await seesAll())
+    return text ? json(text) : json({ ok: false }, { status: 404 })
+  }
+  if (url.pathname === "/api/history" && req.method === "PUT") {
+    if (!(await isPc())) return json({ ok: false }, { status: 401 })
+    const [who, v] = [url.searchParams.get("for"), url.searchParams.get("v")]
+    if (!["all", "open"].includes(who) || !/^[\da-f]{16}$/.test(v ?? "")) return json({ ok: false }, { status: 400 })
+    // The PC already left private repos out of "open". Reading the text here would cost more time than a free Worker has.
+    await board.keepPast(who, v, await req.text())
+    return json({ ok: true })
+  }
+  if (url.pathname === "/api/live") {
+    if (!(await isPc())) return json({ ok: false }, { status: 401 })
+    if (req.headers.get("upgrade") !== "websocket") return json({ ok: false }, { status: 426 })
+    return board.fetch(req)
+  }
+  if (url.pathname === "/manifest.webmanifest") {
+    const manifest = await (await env.ASSETS.fetch(new Request(url))).json()
+    // An app from Safari starts without the cookies of Safari, so it unlocks itself on its first start.
+    const isSafari = /Safari/.test(req.headers.get("user-agent") ?? "") && !/Chrome|Chromium|Android/.test(req.headers.get("user-agent") ?? "")
+    if (isSafari && (await hasKey())) manifest.start_url = `/#key=${env.VIEW_KEY}`
+    return json(manifest, { headers: { "content-type": "application/manifest+json" } })
+  }
+  if (url.pathname.startsWith("/api/")) return json({ ok: false }, { status: 404 })
+  return env.ASSETS.fetch(req)
 }

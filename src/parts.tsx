@@ -9,9 +9,11 @@ import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { checkNames, namesIn, readToken, saveToken } from "@/lib/github"
+import { boardOf, logOut, useLogin } from "@/lib/login"
 import { type Settings, setSettings, SPEEDS, STAYS, THEMES, TINT_COLORS, TINTS, useSettings } from "@/lib/settings"
 import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
+import { Avatar } from "@/tip"
 
 type PopProps = { title: string; trigger: ReactNode; action?: ReactNode; onBack?: () => void; open?: boolean; onOpenChange?: (open: boolean) => void; align?: "start" | "end"; className?: string; children: ReactNode }
 
@@ -185,6 +187,79 @@ export function SettingsMenu({ install, board, hasFeed, at, onAt, onBoard }: Set
   )
 }
 
+const GitHubMark = () => (
+  <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden className="size-4">
+    <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8" />
+  </svg>
+)
+
+// The account in the header: the way in, or who is logged in.
+export function AccountMenu({ onBoard }: { onBoard: (board: string) => void }) {
+  const { can, me, manage } = useLogin()
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  if (!can) return null
+  if (!me)
+    return (
+      <Button asChild variant="ghost" className="max-md:h-11 max-sm:w-11 max-sm:px-0">
+        <a href="/api/login" aria-label="Log in with GitHub">
+          <GitHubMark />
+          <span className="max-sm:hidden">Log in</span>
+        </a>
+      </Button>
+    )
+  async function leave() {
+    setBusy(true)
+    setFailed(!(await logOut()))
+    setBusy(false)
+  }
+  const row = "-mx-2 h-11 w-[calc(100%+1rem)] justify-start px-2 font-normal md:h-9"
+  return (
+    <Pop
+      title="Account"
+      className="w-72"
+      open={open}
+      onOpenChange={setOpen}
+      trigger={
+        <Button variant="ghost" size="icon" className={icon} aria-label={`Account of ${me.login}`} data-tip={me.login}>
+          <Avatar login={me.login} path={me.picture} size={24} />
+        </Button>
+      }
+    >
+      <div className="flex items-center gap-3">
+        <Avatar login={me.login} path={me.picture} size={40} />
+        <span className="min-w-0 truncate font-medium">{me.login}</span>
+      </div>
+      <div>
+        <Button
+          variant="ghost"
+          className={row}
+          onClick={() => {
+            setOpen(false)
+            onBoard(boardOf(me))
+          }}
+        >
+          Your board
+        </Button>
+        {manage && (
+          <Button asChild variant="ghost" className={row}>
+            <a href={manage}>Choose repositories</a>
+          </Button>
+        )}
+        <Button variant="ghost" className={row} disabled={busy} onClick={leave}>
+          {busy ? "Logging out" : "Log out"}
+        </Button>
+      </div>
+      {failed && (
+        <p role="alert" className="text-sm text-destructive">
+          No connection, so you are still logged in.
+        </p>
+      )}
+    </Pop>
+  )
+}
+
 const RECENT = "issues-boards"
 function readRecent(): string[] {
   try {
@@ -202,6 +277,9 @@ export function BoardForm({ board, onBoard, className }: { board: string; onBoar
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [recent] = useState(() => readRecent().filter((b) => b !== board))
+  const { can, me } = useLogin()
+  // A login does everything that a token does.
+  const [byHand, setByHand] = useState(!!token)
 
   async function open(e: FormEvent) {
     e.preventDefault()
@@ -223,20 +301,38 @@ export function BoardForm({ board, onBoard, className }: { board: string; onBoar
   }
   return (
     <form onSubmit={open} className={cn("space-y-4", className)}>
+      {can && !me && (
+        <div className="space-y-2 pb-2">
+          <Button asChild className="w-full max-md:h-11">
+            <a href="/api/login">
+              <GitHubMark />
+              Log in with GitHub
+            </a>
+          </Button>
+          <p className="text-xs text-muted-foreground">Opens the board of your own accounts, where you can change issues. Private repos show after you choose them on GitHub.</p>
+        </div>
+      )}
       <div className="space-y-2">
         <Label htmlFor="board-names">GitHub username</Label>
         <Input id="board-names" className="max-md:h-11" placeholder="vercel, shadcn-ui" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-invalid={!!error} aria-describedby={error ? "board-error" : undefined} value={names} onChange={(e) => setNames(e.target.value)} />
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="board-token">
-          Token
-          <a href="https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=write&actions=write&pull_requests=read&metadata=read" target="_blank" rel="noopener noreferrer" className="ml-auto text-xs font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground">
-            Create one
-          </a>
-        </Label>
-        <Input id="board-token" type="password" autoComplete="off" className="max-md:h-11" placeholder="Optional" value={token} onChange={(e) => setToken(e.target.value)} />
-        <p className="text-xs text-muted-foreground">Shows your private repos and updates faster. To change issues and run Actions again, it needs Issues and Actions: Read and write. Stays in this browser.</p>
-      </div>
+      {can && !me && !byHand && (
+        <Button type="button" variant="link" className="h-auto p-0 text-xs font-normal text-muted-foreground max-md:min-h-11" onClick={() => setByHand(true)}>
+          Use a token
+        </Button>
+      )}
+      {!me && (!can || byHand) && (
+        <div className="space-y-2">
+          <Label htmlFor="board-token">
+            Token
+            <a href="https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=write&actions=write&pull_requests=read&metadata=read" target="_blank" rel="noopener noreferrer" className="ml-auto text-xs font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground">
+              Create one
+            </a>
+          </Label>
+          <Input id="board-token" type="password" autoComplete="off" className="max-md:h-11" placeholder="Optional" value={token} onChange={(e) => setToken(e.target.value)} />
+          <p className="text-xs text-muted-foreground">Shows your private repos and updates faster. To change issues and run Actions again, it needs Issues and Actions: Read and write. Stays in this browser.</p>
+        </div>
+      )}
       {error && (
         <p id="board-error" role="alert" className="text-sm text-destructive">
           {error}

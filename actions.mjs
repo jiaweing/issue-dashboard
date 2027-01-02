@@ -1,6 +1,6 @@
 // Everything the page may change on GitHub, in one list. Your own board runs it on the PC, with the login that stays there.
-// The boards of other names run it in the browser, with the token of their visitor.
-// The Worker uses only `check`, which turns down whatever is not on the list.
+// On the boards of other names the Worker runs it for somebody who is logged in, and the browser for somebody with a token.
+// `check` turns down whatever is not on the list.
 
 const MAX_TASKS = 300;
 const LONGEST_WAIT = 90_000;
@@ -72,17 +72,18 @@ class Refused extends Error {
   }
 }
 
-function reasonFor(status, message, path) {
+function reasonFor(status, message, path, isApp) {
   const needs = path.includes('/actions/') ? 'Actions' : 'Issues';
   if (status === 401) return 'GitHub refused the login.';
+  if (status === 403 && isApp && /integration/i.test(message)) return 'This app was not given that repo, or you may not do that there.';
   if (status === 403 && /access token|integration/i.test(message)) return `This token may not do that. It needs "${needs}: Read and write" on GitHub.`;
   if (status === 404) return 'GitHub did not find it, or this account may not change it.';
   if (status >= 500) return 'GitHub is not answering.';
   return `GitHub refused it: ${message || status}`;
 }
 
-// `send(path, init)` asks api.github.com with the login of the caller.
-export function gitHub(send) {
+// `send(path, init)` asks api.github.com with the login of the caller. The login of a GitHub App reaches only the repos it was given.
+export function gitHub(send, { isApp = false } = {}) {
   let login = '';
 
   async function call(method, path, body) {
@@ -96,28 +97,33 @@ export function gitHub(send) {
     const data = await res.json().catch(() => null);
     if (res.ok) return data;
     const isLimit = res.status === 429 || (res.status === 403 && (res.headers.has('retry-after') || res.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(data?.message ?? '')));
-    if (!isLimit) throw new Refused(reasonFor(res.status, data?.message ?? '', path), res.status);
+    if (!isLimit) throw new Refused(reasonFor(res.status, data?.message ?? '', path, isApp), res.status);
     const after = Number(res.headers.get('retry-after')) * 1000;
     const reset = res.headers.get('x-ratelimit-remaining') === '0' ? Number(res.headers.get('x-ratelimit-reset')) * 1000 - Date.now() : 0;
     throw new Refused("GitHub's limit is reached. Try again later.", res.status, Math.max(after || reset || 60_000, 1_000));
   }
   async function graph(query, variables) {
     const body = await call('POST', '/graphql', { query, variables });
-    if (body?.errors?.length) throw new Refused(reasonFor(body.errors[0].type === 'FORBIDDEN' ? 403 : 422, body.errors[0].message, '/issues/'), 422);
+    if (body?.errors?.length) throw new Refused(reasonFor(body.errors[0].type === 'FORBIDDEN' ? 403 : 422, body.errors[0].message, '/issues/', isApp), 422);
     return body.data;
   }
 
   const at = (t) => `/repos/${t.repo}/issues/${t.number}`;
   const me = async () => (login ||= (await call('GET', '/user')).login);
   // Everything up to a page that is not full.
-  async function pages(path, most) {
+  async function pages(path, most, listIn = (data) => data) {
     const found = [];
     for (let page = 1; page <= most; page++) {
-      const list = await call('GET', `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
+      const list = listIn(await call('GET', `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`));
       found.push(...list);
       if (list.length < 100) break;
     }
     return found;
+  }
+  async function givenRepos() {
+    const places = await pages('/user/installations', 1, (data) => data.installations);
+    const lists = places.filter((p) => !p.suspended_at).slice(0, 10).map((p) => pages(`/user/installations/${p.id}/repositories`, 3, (data) => data.repositories));
+    return (await Promise.all(lists)).flat();
   }
   const commentAt = (t) => `/repos/${t.repo}/issues/comments/${t.comment}`;
   async function ownComment(t) {
@@ -169,7 +175,7 @@ export function gitHub(send) {
   const asks = {
     me: async () => ({ me: await me() }),
     async repos() {
-      const all = await pages('/user/repos?sort=pushed', 5);
+      const all = isApp ? await givenRepos() : await pages('/user/repos?sort=pushed', 5);
       return all.filter((r) => !r.archived && r.has_issues && (r.permissions?.push || r.permissions?.triage)).map((r) => ({ id: r.node_id, name: r.full_name, isPrivate: r.private }));
     },
     async options({ repo }) {
@@ -188,10 +194,10 @@ export function gitHub(send) {
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // Does the tasks of a job one after the other, and goes on where it stopped. `save` runs before a task that must not
-// happen twice and after every task. When one fails, later ones on the same issue are left out.
-export async function work(job, write, save) {
+// happen twice and after every task. When one fails, later ones on the same issue are left out. It stops early when `goesOn` says so.
+export async function work(job, write, save, goesOn = () => true) {
   const same = (a, b) => a.number && a.repo === b.repo && a.number === b.number;
-  while (job.results.length < job.tasks.length) {
+  while (job.results.length < job.tasks.length && goesOn()) {
     const at = job.results.length;
     const task = job.tasks[at];
     let result;

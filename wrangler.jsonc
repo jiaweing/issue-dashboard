@@ -6,6 +6,8 @@
   "preview_urls": false,
   "routes": [{ "pattern": "issues.jiaweing.com", "custom_domain": true }],
   "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/manifest.webmanifest"] },
-  "durable_objects": { "bindings": [{ "name": "BOARD", "class_name": "Board" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Board"] }]
+  "durable_objects": { "bindings": [{ "name": "BOARD", "class_name": "Board" }, { "name": "LOGIN", "class_name": "Login" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Board"] }, { "tag": "v2", "new_sqlite_classes": ["Login"] }],
+  // Log in with GitHub, see the README. OWNER_ID is the number of the GitHub account that sees every repo of this board.
+  "vars": { "GITHUB_APP": "", "GITHUB_CLIENT_ID": "", "OWNER_ID": "33184869" }
 }

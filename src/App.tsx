@@ -17,6 +17,7 @@ import { BoardName, IssuePanel } from "@/issue-panel"
 import { connect, openWindow, pruneEdits, say, useActions, withEdits } from "@/lib/actions"
 import { readToken } from "@/lib/github"
 import { useInstall } from "@/lib/install"
+import { START, useLogin } from "@/lib/login"
 import { type Issue, keyOf, ownerOf, pathOf, sameIssue, short, type State, type Target } from "@/lib/issues"
 import { isCovered, isOutside, startMarquee } from "@/lib/marquee"
 import { usePager } from "@/lib/pager"
@@ -27,7 +28,7 @@ import { cn } from "@/lib/utils"
 import { BOARD, type Board, DEFAULTS, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, looksBack, MOD, type PanelView, PLAIN, repoOf, savePanelViews, titleOf, useMedia, usePhone, useWide, type View } from "@/lib/view"
 import { PanelFilter, UNFILTERED } from "@/panel-filter"
 import { Panels, toTop } from "@/panels"
-import { BoardForm, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
+import { AccountMenu, BoardForm, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
 import { Peek } from "@/peek"
 import { Pictures } from "@/pictures"
 import { ChartsOrTables, Labels, LabelsButton, Periods, StatsOptions } from "@/stats-filters"
@@ -46,7 +47,6 @@ const WITHOUT_STATS = ALL.filter((p) => p !== "stats")
 // `from` is the panel behind the open issue. Its rows are the previous and the next issue.
 type Route = { board: string; page: Page; target: Target | null; from: string }
 
-const START = "issues-board"
 const startBoard = () => localStorage.getItem(START) ?? import.meta.env.VITE_ACCOUNTS ?? ""
 const listOf = (page: Page) => (page === "closed" || page === "stats" ? page : "updates")
 const pathFor = (board: string, page: Page) => (board ? `/${board}` : "") + PAGES[page] || "/"
@@ -152,9 +152,10 @@ export default function App() {
     addEventListener("popstate", back)
     return () => removeEventListener("popstate", back)
   }, [])
-  // On the board of a name, the visitor's own token decides what may be changed.
-  const token = board ? readToken() : ""
-  useEffect(() => connect(board, board ? !!token : isMine), [board, token, isMine])
+  // On the board of a name, the visitor's own login or token decides what may be changed.
+  const { can, me } = useLogin()
+  const who = board ? (me?.login ?? readToken()) : ""
+  useEffect(() => connect(board, board ? !!who : isMine), [board, who, isMine])
   // Picks belong to the lists they were made in.
   useEffect(() => setPicked([]), [board, page, wide])
 
@@ -457,7 +458,7 @@ export default function App() {
                 ) : (
                   <>
                     <span className="text-3xl font-semibold tracking-tight tabular-nums">{state ? total : "–"}</span>
-                    <span className="text-sm">open</span>
+                    <span className={cn("text-sm", can && "max-sm:sr-only")}>open</span>
                   </>
                 )}
               </h1>
@@ -470,7 +471,7 @@ export default function App() {
               )}
             </div>
 
-            <div className="ml-auto flex shrink-0 items-center gap-2">
+            <div className="ml-auto flex shrink-0 items-center gap-2 max-sm:-mr-2 max-sm:gap-0">
               <Button
                 variant="ghost"
                 className={cn("gap-1.5 px-2 text-xs font-normal max-md:h-11", status.bad && "text-destructive hover:text-destructive")}
@@ -494,6 +495,7 @@ export default function App() {
                 </Button>
               )}
               <SettingsMenu install={install} board={board} hasFeed={hasFeed} at={settings} onAt={setSettings} onBoard={openBoard} />
+              <AccountMenu onBoard={openBoard} />
             </div>
           </header>
           {/* Fingers get no tooltip. */}

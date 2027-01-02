@@ -1,0 +1,95 @@
+import { useSyncExternalStore } from "react"
+
+// Who is logged in with GitHub. The login itself is a cookie that this page cannot read, and the server asks GitHub with it.
+// What is kept here only says what to draw before the server answers.
+
+export type Me = { login: string; picture: string; owner: boolean; accounts: string[] }
+// `can` is false where the site has no login, such as a copy made of files only. `manage` is where repos are chosen for the app.
+type Login = { can: boolean; me: Me | null; manage: string }
+
+const KEPT = "issues-me"
+// The board that the front page opens.
+export const START = "issues-board"
+const NOBODY: Login = { can: false, me: null, manage: "" }
+
+function kept(): Login {
+  try {
+    return { ...NOBODY, ...JSON.parse(localStorage.getItem(KEPT) ?? "{}") }
+  } catch {
+    return NOBODY
+  }
+}
+let login = kept()
+const listeners = new Set<() => void>()
+function put(next: Login) {
+  if (JSON.stringify(next) === JSON.stringify(login)) return
+  // The lists of the last account may hold private issues.
+  if (login.me && login.me.login !== next.me?.login) clean()
+  login = next
+  if (next.can) localStorage.setItem(KEPT, JSON.stringify(next))
+  else localStorage.removeItem(KEPT)
+  for (const tell of listeners) tell()
+}
+const listen = (tell: () => void) => {
+  listeners.add(tell)
+  return () => void listeners.delete(tell)
+}
+export const useLogin = () => useSyncExternalStore(listen, () => login)
+export const isLoggedIn = () => !!login.me
+export const canLogin = () => login.can
+
+// The server turned the login down.
+export const forgetLogin = () => put({ ...login, me: null })
+
+function clean() {
+  for (const key of Object.keys(localStorage)) if (key.startsWith("issues-last:")) localStorage.removeItem(key)
+  for (const key of Object.keys(sessionStorage)) if (key.startsWith("issues-draft:")) sessionStorage.removeItem(key)
+  // The server forgets its jobs together with the login. Sent again, they would run twice.
+  try {
+    localStorage.setItem("issues-jobs", JSON.stringify(JSON.parse(localStorage.getItem("issues-jobs") ?? "[]").filter((j: { mine?: boolean }) => !j.mine)))
+  } catch {
+    localStorage.removeItem("issues-jobs")
+  }
+}
+
+async function readLogin() {
+  const res = await fetch("/api/me", { signal: AbortSignal.timeout(15_000) })
+  // Without an answer, what was known stays.
+  if (res.status >= 500) throw new Error(String(res.status))
+  const isAnswer = res.ok && res.headers.get("content-type")?.includes("json")
+  put(isAnswer ? { ...NOBODY, ...(await res.json()) } : NOBODY)
+}
+
+const TROUBLE: Record<string, string> = {
+  late: "The login took too long. Log in again.",
+  stopped: "The login was cancelled.",
+  refused: "GitHub refused the login. Log in again.",
+  away: "GitHub is not answering. Log in again in a moment.",
+}
+// Runs before the page is drawn. Somebody who comes back from GitHub gets their own board. Answers what went wrong.
+export async function arrive(): Promise<string | undefined> {
+  const [, trouble, isIn] = /^#(?:login=(\w+)|(in))$/.exec(location.hash) ?? []
+  if (trouble || isIn) history.replaceState(history.state, "", location.pathname)
+  const reading = readLogin()
+  if (!isIn) {
+    reading.catch(() => {})
+    return trouble && (TROUBLE[trouble] ?? TROUBLE.refused)
+  }
+  await reading.catch(() => {})
+  if (!login.me) return TROUBLE.away
+  if (login.me.owner) localStorage.removeItem(START)
+  else localStorage.setItem(START, boardOf(login.me))
+}
+
+// The board of somebody: the site's own one for its owner, and all of their accounts for everybody else.
+export const boardOf = (me: Me) => (me.owner ? "" : me.accounts.join("+"))
+
+export async function logOut() {
+  const res = await fetch("/api/logout", { method: "POST", signal: AbortSignal.timeout(20_000) }).catch(() => null)
+  if (!res?.ok) return false
+  forgetLogin()
+  clean()
+  localStorage.removeItem(START)
+  location.replace("/")
+  return true
+}

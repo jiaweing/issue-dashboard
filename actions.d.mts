@@ -24,8 +24,8 @@ export type Question = { what: "me" } | { what: "repos" } | { what: "options" | 
 
 export type Job = { id: string; tasks: Task[]; results: Result[]; begun?: number }
 export function check(body: unknown): { ask?: Question; job?: { id: string; tasks: Task[] } } | null
-export function gitHub(send: (path: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<Response>): {
+export function gitHub(send: (path: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<Response>, options?: { isApp?: boolean }): {
   write: (task: Task) => Promise<Result | undefined>
   ask: (question: Question) => Promise<unknown>
 }
-export function work(job: Job, write: (task: Task) => Promise<Result | undefined>, save: () => unknown): Promise<void>
+export function work(job: Job, write: (task: Task) => Promise<Result | undefined>, save: () => unknown, goesOn?: () => boolean): Promise<void>

@@ -31,9 +31,19 @@ Every open issue, update and close across all your GitHub repos on one live page
 | `Ctrl A` | Select all |
 | `Esc` | Close or clear |
 
-## Private repos
+## Log in with GitHub
 
-Add a [read-only token](https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=read&pull_requests=read&metadata=read) in the settings under Accounts. It stays in your browser and goes only to GitHub.
+On [issues.jiaweing.com](https://issues.jiaweing.com), **Log in** opens the board of your own account and organizations. It asks GitHub every 10 seconds instead of every 30.
+
+- Private repos show after you choose them for the app on GitHub. Your account menu leads there, also later.
+- You can change issues and run failed Actions again in the repos that you chose and may write to.
+- The app may use only issues, Actions, pull requests (read) and the names of repos. It cannot read code.
+- Your browser gets a cookie that scripts cannot read. GitHub's tokens stay sealed on the server, run out after 8 hours and are renewed there.
+- **Log out** ends the token at GitHub too.
+
+## Private repos with a token
+
+Without a login, add a [read-only token](https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=read&pull_requests=read&metadata=read) in the settings under Accounts. It stays in your browser and goes only to GitHub.
 
 Without a token GitHub allows 10 searches a minute for each visitor, so the page looks every 30 seconds. With one it looks every 10.
 
@@ -41,10 +51,11 @@ Without a token GitHub allows 10 searches a minute for each visitor, so the page
 
 The buttons show up only where you may write:
 
+- **After you log in**, in the repos that you chose for the app.
 - **On the page of any name**, with your own [token](https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=write&actions=write&pull_requests=read&metadata=read). Give it "Issues: Read and write", and "Actions: Read and write" to run failed workflows again. Your browser sends the changes straight to GitHub.
-- **On your own board**, on each device that opened the private link (see below). The device sends the change to your computer, which makes it with the GitHub login that never leaves it. Visitors see no buttons, and the server turns their requests down.
+- **On your own board**, after you log in as its owner, or on each device that opened the private link (see below). The device sends the change to your computer, which makes it with the GitHub login that never leaves it. Visitors see no buttons, and the server turns their requests down.
 
-Changes to many issues go on when you close the page on your own board, and after the next visit on the page of a name. Nothing is done twice.
+Changes to many issues go on when you close the page. Only with a token they wait for your next visit. Nothing is done twice.
 
 ## Host it yourself
 
@@ -90,6 +101,31 @@ A Cloudflare Worker shows what your computer sends it. Your GitHub login stays o
    ```
 3. Put the address and both keys in `.env` and run `bun run start`.
 4. Open `https://your-address/#key=VIEW_KEY` once on each of your devices to see private repos and change issues there.
+
+### Log in with GitHub on your own address
+
+Works with the Worker above. Visitors can then log in, and you see your whole board without the private link.
+
+1. [Register a GitHub App](https://github.com/settings/apps/new?name=My%20issue%20dashboard&url=https://your-address&callback_urls[]=https://your-address/api/login/done&setup_url=https://your-address/api/login&setup_on_update=true&public=true&webhook_active=false&issues=write&actions=write&pull_requests=read&metadata=read). The link fills in the form. Replace `your-address` in these fields:
+
+   | Field | Value |
+   | --- | --- |
+   | Callback URL | `https://your-address/api/login/done` |
+   | Setup URL | `https://your-address/api/login`, with "Redirect on update" |
+   | Expire user authorization tokens | On |
+   | Webhook | Off |
+   | Repository permissions | Issues and Actions: Read and write. Pull requests and Metadata: Read-only. |
+
+2. In [`wrangler.jsonc`](wrangler.jsonc), set `GITHUB_APP` to the last part of the app's address (`github.com/apps/...`), `GITHUB_CLIENT_ID` to its client ID and `OWNER_ID` to the `id` on `https://api.github.com/users/your-name`.
+3. Create a client secret on the app's page, then deploy:
+   ```sh
+   bunx wrangler secret put GITHUB_CLIENT_SECRET
+   bunx wrangler secret put SESSION_KEY
+   bunx wrangler deploy
+   ```
+   `SESSION_KEY` is a long random key that seals the logins. A new one logs everybody out.
+
+Without these settings the page shows no login, and the token field stays.
 
 ## Built with
 

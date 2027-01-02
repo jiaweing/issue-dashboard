@@ -2,9 +2,10 @@ import { useSyncExternalStore } from "react"
 import { type Answers, gitHub, type Job, type Question, type Reason, type Result, type Task, work } from "../../actions.mjs"
 import { readToken } from "@/lib/github"
 import { type Issue, keyOf, short, type State, type Tag, type Target } from "@/lib/issues"
+import { forgetLogin, isLoggedIn } from "@/lib/login"
 
 // Changes on GitHub. On the site's own feed the PC makes them, for devices that may see everything.
-// On the board of a name this browser makes them, with the token of the visitor.
+// On the board of a name the server makes them for somebody who is logged in, and this browser for somebody with a token.
 
 export type { Reason }
 export type Options = Answers["options"]
@@ -77,15 +78,20 @@ function withToken() {
   return github.go
 }
 
-const post = (body: unknown) =>
-  fetch("/api/do", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) }).catch(() => null)
-const why = (status: number | undefined) => (status === 403 ? "This device may not change anything here." : status === 400 || status === 413 ? "This is too long or not allowed." : "The computer that feeds this board is not answering.")
+const byLogin = () => !!board && isLoggedIn()
+const post = async (body: unknown, mine: boolean | undefined) => {
+  const res = await fetch(mine ? "/api/my/do" : "/api/do", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) }).catch(() => null)
+  if (mine && res?.status === 401) forgetLogin()
+  return res
+}
+const why = (status: number | undefined, mine?: boolean) => (status === 401 ? "You were logged out. Log in again." : mine && status !== 400 && status !== 413 ? "The server is not answering." : status === 403 ? "This device may not change anything here." : status === 400 || status === 413 ? "This is too long or not allowed." : "The computer that feeds this board is not answering.")
 
 export async function ask<Q extends Question>(question: Q): Promise<Answers[Q["what"]]> {
-  if (board) return (await withToken().ask(question)) as Answers[Q["what"]]
-  const res = await post({ ask: question })
+  const mine = byLogin()
+  if (board && !mine) return (await withToken().ask(question)) as Answers[Q["what"]]
+  const res = await post({ ask: question }, mine)
   const body = await res?.json().catch(() => null)
-  if (!res?.ok || !body) throw new Error(body?.error ?? why(res?.status))
+  if (!res?.ok || !body) throw new Error(body?.error ?? why(res?.status, mine))
   return body
 }
 
@@ -112,7 +118,7 @@ export function connect(to: string, on: boolean) {
       const [{ me }, repos] = await Promise.all([ask({ what: "me" }), ask({ what: "repos" })])
       if (stopped) return
       put({ me, repos: new Map(repos.map((r) => [r.name, r.isPrivate])) })
-      for (const job of readJobs()) if (!!job.board === !!to) follow(job)
+      for (const job of readJobs()) if (!!job.board === !!to && !!job.mine === byLogin()) follow(job)
     } catch {
       if (!stopped) timer = window.setTimeout(read, 60_000)
     }
@@ -125,10 +131,11 @@ export function connect(to: string, on: boolean) {
 }
 
 // A job is kept in this browser until it ends, so it goes on after a refresh.
-type Saved = Job & { board: string; at: number }
+// `mine`: the server does it with the login of the visitor.
+type Saved = Job & { board: string; mine?: boolean; at: number }
 const JOBS = "issues-jobs"
 const MAX_TASKS = 300
-// The PC knows a finished job for two days. An older one could run twice.
+// The PC and the server know a finished job for two days. An older one could run twice.
 const JOB_MS = 12 * 3_600_000
 function readJobs(): Saved[] {
   try {
@@ -149,11 +156,11 @@ function keepJob(job: Saved, over = false) {
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
-// The PC goes on without this page. Sending the job again only asks how far it is.
+// The PC or the server goes on without this page. Sending the job again only asks how far it is.
 async function runThere(job: Saved, onStep: () => void) {
   let unclear = 0
   while (job.results.length < job.tasks.length) {
-    const res = await post({ id: job.id, tasks: job.tasks })
+    const res = await post({ id: job.id, tasks: job.tasks }, job.mine)
     const body = res?.ok ? await res.json().catch(() => null) : null
     if (body?.results) {
       job.results = body.results
@@ -161,7 +168,7 @@ async function runThere(job: Saved, onStep: () => void) {
       onStep()
       continue
     }
-    if (res && ([400, 403, 413].includes(res.status) || (res.status === 503 && !unclear && !job.results.length))) throw new Error(why(res.status))
+    if (res && ([400, 401, 403, 413].includes(res.status) || (res.status === 503 && !unclear && !job.results.length))) throw new Error(why(res.status, job.mine))
     if (++unclear > 8) throw new Error("No answer, so it may have happened or not. Look before you try again.")
     await sleep(unclear * 1_000)
   }
@@ -188,7 +195,7 @@ async function follow(job: Saved, isNew = false): Promise<Result[]> {
   let broken = ""
   step()
   try {
-    await (job.board ? runHere(job, isNew, step) : runThere(job, step))
+    await (job.board && !job.mine ? runHere(job, isNew, step) : runThere(job, step))
   } catch (e) {
     broken = (e as Error).message
   }
@@ -224,7 +231,7 @@ async function start(tasks: Task[], edits: [Issue, Edit][] = []) {
     return null
   }
   const now = Date.now()
-  const job: Saved = { id: crypto.randomUUID(), board, at: now, tasks, results: [] }
+  const job: Saved = { id: crypto.randomUUID(), board, mine: byLogin(), at: now, tasks, results: [] }
   keepJob(job)
   const all = new Map(store.edits)
   for (const [issue, edit] of edits) all.set(keyOf(issue), { ...all.get(keyOf(issue)), ...edit, since: now, done: 0 })
