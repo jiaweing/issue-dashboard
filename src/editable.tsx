@@ -59,6 +59,18 @@ export function Editable({ value, onSave, label, canEdit = true, start = "click"
     selection?.addRange(range)
   }
 
+  // A menu that is still closing takes the focus back, or does not even let it go. Then this tries again.
+  function focusSoon(part: Range) {
+    clearTimeout(retry.current)
+    retry.current = window.setTimeout(() => {
+      const name = ref.current
+      if (!name || !latest.current.isEditing || document.activeElement === name) return
+      name.focus()
+      mark(part)
+      if (document.activeElement !== name && performance.now() < holdUntil.current) focusSoon(part)
+    }, 40)
+  }
+
   /** `kept` is a part that is marked already. `from` tells whether something else may still take the focus. */
   function begin(kept?: Range, isOutside = true) {
     const name = ref.current
@@ -68,7 +80,9 @@ export function Editable({ value, onSave, label, canEdit = true, start = "click"
     // At once, so that a phone still shows its keyboard for this tap.
     flushSync(() => setBefore(value))
     name.focus()
-    mark(kept ?? all())
+    const part = kept ?? all()
+    mark(part)
+    if (document.activeElement !== name) focusSoon(part)
     latest.current.onEditing?.(true)
   }
 
@@ -133,12 +147,7 @@ export function Editable({ value, onSave, label, canEdit = true, start = "click"
     if (performance.now() > holdUntil.current) return end(true)
     const selection = getSelection()
     const kept = selection?.rangeCount && name.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : all()
-    clearTimeout(retry.current)
-    retry.current = window.setTimeout(() => {
-      if (!name.isConnected || !latest.current.isEditing || document.activeElement === name) return
-      name.focus()
-      mark(kept)
-    }, 40)
+    focusSoon(kept)
   }
 
   function onClick(e: MouseEvent<HTMLElement>) {
