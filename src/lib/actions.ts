@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react"
-import { type Answers, gitHub, type Job, type Question, type Reason, type Result, type Task, work } from "../../actions.mjs"
+import { type Answers, gitHub, type Job, markOf, type Question, type Reason, type Result, type Task, work } from "../../actions.mjs"
 import { readToken } from "@/lib/github"
 import { type Issue, keyOf, short, type State, type Tag, type Target } from "@/lib/issues"
 import { recheck, tagNow } from "@/lib/login"
@@ -10,6 +10,7 @@ import { recheck, tagNow } from "@/lib/login"
 export type { Reason }
 export type Options = Answers["options"]
 export type Run = Answers["runs"][number]
+export type Ref = Answers["refs"][number]
 
 // What a row shows from the moment of a change until the lists know it too.
 type Edit = Partial<Pick<Issue, "state" | "title" | "labels" | "people">>
@@ -24,6 +25,8 @@ export type Asking =
   | { what: "create" | "runs"; repo: string }
 type Store = {
   me: string
+  // The path of your picture on avatars.githubusercontent.com.
+  picture: string
   // Every repo that may be changed from here, and whether it is private.
   repos: ReadonlyMap<string, boolean>
   edits: ReadonlyMap<string, Kept>
@@ -33,7 +36,7 @@ type Store = {
   asking: Asking | null
 }
 
-let store: Store = { me: "", repos: new Map(), edits: new Map(), turns: new Map(), note: null, asking: null }
+let store: Store = { me: "", picture: "", repos: new Map(), edits: new Map(), turns: new Map(), note: null, asking: null }
 const listeners = new Set<() => void>()
 function put(change: Partial<Store>) {
   store = { ...store, ...change }
@@ -70,7 +73,8 @@ const listenToDrafts = (tell: () => void) => {
   draftListeners.add(tell)
   return () => void draftListeners.delete(tell)
 }
-export const useDraft = (key: string) => useSyncExternalStore(listenToDrafts, () => sessionStorage.getItem(DRAFTS + key) ?? "")
+export const draftOf = (key: string) => sessionStorage.getItem(DRAFTS + key) ?? ""
+export const useDraft = (key: string) => useSyncExternalStore(listenToDrafts, () => draftOf(key))
 
 let board = ""
 let github: { token: string; go: ReturnType<typeof gitHub> } | null = null
@@ -99,29 +103,38 @@ export async function ask<Q extends Question>(question: Q): Promise<Answers[Q["w
   return body
 }
 
-const options = new Map<string, { at: number; found: Promise<Options> }>()
-export function readOptions(repo: string) {
-  const have = options.get(repo)
-  if (have && Date.now() - have.at < 5 * 60_000) return have.found
-  const found = ask({ what: "options", repo })
-  options.set(repo, { at: Date.now(), found })
-  found.catch(() => options.delete(repo))
+type Known<T> = Map<string, { at: number; found: Promise<T> }>
+function remember<T>(known: Known<T>, repo: string, read: () => Promise<T>, minutes = 5) {
+  const have = known.get(repo)
+  if (have && Date.now() - have.at < minutes * 60_000) return have.found
+  const found = read()
+  known.set(repo, { at: Date.now(), found })
+  found.catch(() => known.delete(repo))
   return found
 }
+const options: Known<Options> = new Map()
+export const readOptions = (repo: string) => remember(options, repo, () => ask({ what: "options", repo }))
+const latest: Known<Ref[]> = new Map()
+export const readLatest = (repo: string) => remember(latest, repo, () => ask({ what: "refs", repo, words: "" }), 1)
+export const findRefs = (repo: string, words: string) => ask({ what: "refs", repo, words })
+const templates: Known<Answers["templates"]> = new Map()
+export const readTemplates = (repo: string) => remember(templates, repo, () => ask({ what: "templates", repo }))
 
 // Learns what may be changed from here. Without an answer, no button shows up.
 export function connect(to: string, on: boolean) {
   board = to
   options.clear()
-  put({ me: "", repos: new Map() })
+  latest.clear()
+  templates.clear()
+  put({ me: "", picture: "", repos: new Map() })
   if (!on) return
   let stopped = false
   let timer = 0
   const read = async () => {
     try {
-      const [{ me }, repos] = await Promise.all([ask({ what: "me" }), ask({ what: "repos" })])
+      const [{ me, picture = "" }, repos] = await Promise.all([ask({ what: "me" }), ask({ what: "repos" })])
       if (stopped) return
-      put({ me, repos: new Map(repos.map((r) => [r.name, r.isPrivate])) })
+      put({ me, picture, repos: new Map(repos.map((r) => [r.name, r.isPrivate])) })
       for (const job of readJobs()) if (!!job.board === !!to && job.mine === byLogin()) follow(job)
     } catch {
       if (!stopped) timer = window.setTimeout(read, 60_000)
@@ -289,6 +302,8 @@ export async function addComment(issue: Target, body: string) {
   return fine
 }
 export const editComment = (issue: Target, comment: number, body: string) => simple({ do: "editComment", ...atOf(issue), comment, body }, "Comment saved")
+/** `was` is the text that was changed. Somebody else's newer text stays, and the note says so. */
+export const setBody = (issue: Target, was: string, body: string) => simple({ do: "body", ...atOf(issue), body, mark: markOf(was) }, "Text saved")
 export const deleteComment = (issue: Target, comment: number) => simple({ do: "deleteComment", ...atOf(issue), comment }, "Comment deleted")
 const undoOf = (run: () => unknown) => ({
   undo: () => {

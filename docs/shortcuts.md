@@ -47,6 +47,10 @@ Press `?` on the board for this list with a search. On a Mac, `Ctrl` is `Cmd`.
 | Write and panels | |
 | --- | --- |
 | `Ctrl Enter` | Send or save |
+| `Ctrl B`, `Ctrl I`, `Ctrl E`, `Ctrl K` | Bold, italic, code, link |
+| `Ctrl Shift P` | Preview |
+| `/` | Insert a table, list or code |
+| `@`, `#`, `:` | People, issues, emoji |
 | `Ctrl ←`, `Ctrl →` | Move the panel |
 
 With the mouse, drag over cards to select them. `Ctrl` and `Shift` work too, and a click on empty space clears.

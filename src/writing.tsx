@@ -1,11 +1,14 @@
-import { ChevronDownIcon, CircleCheckIcon, CircleDotIcon, PencilIcon, TagIcon, Trash2Icon, UserPlusIcon } from "lucide-react"
-import { type KeyboardEvent, useState } from "react"
+import { ChevronDownIcon, CircleCheckIcon, CircleDotIcon, PencilIcon, TagIcon, TextIcon, Trash2Icon, UserPlusIcon } from "lucide-react"
+import { useState } from "react"
+import { markOf } from "../actions.mjs"
 import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
-import { addComment, ask, closeIssues, editComment, openWindow, reopenIssues, say, setDraft, useActions, useDraft } from "@/lib/actions"
+import { addComment, ask, closeIssues, draftOf, editComment, openWindow, reopenIssues, say, setBody, setDraft, useActions, useDraft } from "@/lib/actions"
+import { plain, withEndings } from "@/lib/endings"
 import { type Issue, keyOf, type Target } from "@/lib/issues"
 import { keyHint } from "@/lib/keys"
 import { cn } from "@/lib/utils"
+import { MyAvatar, WritingBox } from "@/writing-box"
+import type { Person } from "@/writing-menu"
 
 // What the last change came to, with the way back if there is one.
 export function NoteText({ className }: { className?: string }) {
@@ -24,14 +27,8 @@ export function NoteText({ className }: { className?: string }) {
 }
 
 const small = "font-normal max-md:h-11"
-// Ctrl and Enter send a text.
-const onSend = (send: () => void) => (e: KeyboardEvent) => {
-  if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return
-  e.preventDefault()
-  send()
-}
 
-export function IssueButtons({ issue, onTitle }: { issue: Issue; onTitle: () => void }) {
+export function IssueButtons({ issue, onTitle, onText }: { issue: Issue; onTitle: () => void; onText?: () => void }) {
   const issues = [issue]
   return (
     <div className="-mx-3 flex flex-wrap">
@@ -58,11 +55,17 @@ export function IssueButtons({ issue, onTitle }: { issue: Issue; onTitle: () => 
         <PencilIcon />
         Edit title
       </Button>
+      {onText && (
+        <Button variant="ghost" className={small} onClick={onText}>
+          <TextIcon />
+          Edit text
+        </Button>
+      )}
     </div>
   )
 }
 
-export function CommentBox({ issue }: { issue: Issue }) {
+export function CommentBox({ issue, people }: { issue: Issue; people: Person[] }) {
   const key = keyOf(issue)
   const text = useDraft(key)
   const [busy, setBusy] = useState(false)
@@ -76,25 +79,29 @@ export function CommentBox({ issue }: { issue: Issue }) {
   }
   const send = () => run(() => addComment(issue, text))
   return (
-    <div className="space-y-2">
-      <Textarea aria-label="Comment" placeholder="Write a comment" maxLength={65_000} disabled={busy} value={text} onChange={(e) => setDraft(key, e.target.value)} onKeyDown={onSend(send)} />
-      {!empty && (
-        <div className="flex flex-wrap gap-2">
-          <Button className="max-md:h-11" disabled={busy} data-tip="Send" {...keyHint("send")} onClick={send}>
-            {busy ? "Sending" : "Comment"}
-          </Button>
-          <div className="flex">
-            <Button variant="ghost" className="max-md:h-11" disabled={busy} onClick={() => run(() => (isOpen ? closeIssues([issue], "completed", { comment: text }) : reopenIssues([issue], text)))}>
-              {isOpen ? "Comment and close" : "Comment and reopen"}
+    // In line with the pictures of the comments below.
+    <div className="flex gap-2 pl-4">
+      <MyAvatar className="mt-2" />
+      <div className="min-w-0 flex-1 space-y-2">
+        <WritingBox repo={issue.repo} label="Comment" placeholder="Write a comment" disabled={busy} value={text} onChange={(to) => setDraft(key, to)} onSend={send} people={people} />
+        {!empty && (
+          <div className="flex flex-wrap gap-2">
+            <Button className="max-md:h-11" disabled={busy} data-tip="Send" {...keyHint("send")} onClick={send}>
+              {busy ? "Sending" : "Comment"}
             </Button>
-            {isOpen && (
-              <Button variant="ghost" size="icon" className="max-md:size-11" disabled={busy} aria-label="Choose why it is closed" data-tip="Choose why it is closed" onClick={() => openWindow({ what: "close", issues: [issue], comment: text })}>
-                <ChevronDownIcon />
+            <div className="flex">
+              <Button variant="ghost" className="max-md:h-11" disabled={busy} onClick={() => run(() => (isOpen ? closeIssues([issue], "completed", { comment: text }) : reopenIssues([issue], text)))}>
+                {isOpen ? "Comment and close" : "Comment and reopen"}
               </Button>
-            )}
+              {isOpen && (
+                <Button variant="ghost" size="icon" className="max-md:size-11" disabled={busy} aria-label="Choose why it is closed" data-tip="Choose why it is closed" onClick={() => openWindow({ what: "close", issues: [issue], comment: text })}>
+                  <ChevronDownIcon />
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   )
 }
@@ -115,14 +122,18 @@ export function OwnComment({ target, comment, onEdit }: { target: Target; commen
   )
 }
 
-// The page knows a comment only as it looks, so its text is asked for before an edit.
-export function useCommentEdit(target: Target | undefined) {
+/** The text of the issue itself, where a comment has its number. */
+export const DESCRIPTION = 0
+
+// The page knows a text only as it looks, so the text itself is asked for before an edit.
+export function useTextEdit(target: Target | undefined) {
   const [edit, setEdit] = useState<{ comment: number; text: string | null } | null>(null)
   const start = async (comment: number) => {
     if (!target) return
+    const { repo, number } = target
     setEdit({ comment, text: null })
     try {
-      const { body } = await ask({ what: "comment", repo: target.repo, number: target.number, comment })
+      const { body } = await ask(comment === DESCRIPTION ? { what: "body", repo, number } : { what: "comment", repo, number, comment })
       setEdit((now) => (now?.comment === comment ? { comment, text: body } : now))
     } catch (e) {
       setEdit(null)
@@ -132,24 +143,44 @@ export function useCommentEdit(target: Target | undefined) {
   return { edit, start, stop: () => setEdit(null) }
 }
 
-export function CommentForm({ target, comment, text, onDone }: { target: Target; comment: number; text: string; onDone: () => void }) {
-  const [body, setBody] = useState(text)
+export function TextForm({ target, comment, text, people, onDone }: { target: Target; comment: number; text: string; people: Person[]; onDone: () => void }) {
+  // A draft belongs to the text it was made from.
+  const key = `${keyOf(target)} ${comment} ${markOf(text)}`
+  const before = plain(text)
+  const [body, setBodyText] = useState(() => draftOf(key) || before)
   const [busy, setBusy] = useState(false)
+  const isText = comment === DESCRIPTION
+  const canSave = !busy && (isText || !!body.trim())
+  const write = (to: string) => {
+    setBodyText(to)
+    setDraft(key, to === before ? "" : to)
+  }
   async function save() {
-    if (busy || !body.trim()) return
+    if (!canSave) return
     setBusy(true)
-    const fine = body === text || (await editComment(target, comment, body))
+    const next = withEndings(text, body)
+    const fine = body === before || (await (isText ? setBody(target, text, next) : editComment(target, comment, next)))
     setBusy(false)
-    if (fine) onDone()
+    if (!fine) return
+    setDraft(key, "")
+    onDone()
   }
   return (
     <div data-edit="" className="space-y-2" onKeyDown={(e) => e.key === "Escape" && onDone()}>
-      <Textarea autoFocus aria-label="Comment" maxLength={65_000} disabled={busy} className="bg-background" value={body} onChange={(e) => setBody(e.target.value)} onKeyDown={onSend(save)} />
+      <WritingBox autoFocus repo={target.repo} label={isText ? "Description" : "Comment"} disabled={busy} className={isText ? undefined : "bg-background"} value={body} onChange={write} onSend={save} people={people} />
       <div className="flex gap-2">
-        <Button className="max-md:h-11" disabled={busy || !body.trim()} onClick={save}>
+        <Button className="max-md:h-11" disabled={!canSave} onClick={save}>
           {busy ? "Saving" : "Save"}
         </Button>
-        <Button variant="ghost" className="max-md:h-11" disabled={busy} onClick={onDone}>
+        <Button
+          variant="ghost"
+          className="max-md:h-11"
+          disabled={busy}
+          onClick={() => {
+            setDraft(key, "")
+            onDone()
+          }}
+        >
           Cancel
         </Button>
       </div>

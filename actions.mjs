@@ -4,6 +4,8 @@
 
 const MAX_TASKS = 300;
 const LONGEST_WAIT = 90_000;
+// As long as GitHub allows.
+const LONGEST_TEXT = 65_536;
 const isText = (max, min = 1) => (v) => typeof v === 'string' && v.trim().length >= min && v.length <= max;
 const isNumber = (v) => Number.isSafeInteger(v) && v > 0;
 const isNames = (v) => Array.isArray(v) && v.length <= 50 && v.every(isText(100));
@@ -15,13 +17,15 @@ const issue = { repo: isRepo, number: isNumber };
 const WRITES = {
   close: { ...issue, reason: isReason, of: (v) => v === undefined || isNumber(v) },
   reopen: issue,
-  comment: { ...issue, body: isText(65_000) },
-  editComment: { ...issue, comment: isNumber, body: isText(65_000) },
+  comment: { ...issue, body: isText(LONGEST_TEXT) },
+  editComment: { ...issue, comment: isNumber, body: isText(LONGEST_TEXT) },
   deleteComment: { ...issue, comment: isNumber },
   title: { ...issue, title: isText(256) },
+  // `mark` is the one of the text that was changed.
+  body: { ...issue, body: isText(LONGEST_TEXT, 0), mark: isText(20) },
   labels: { ...issue, add: isNames, remove: isNames },
   people: { ...issue, add: isNames, remove: isNames },
-  create: { repo: isRepo, title: isText(256), body: isText(65_000, 0), labels: isNames, people: isNames },
+  create: { repo: isRepo, title: isText(256), body: isText(LONGEST_TEXT, 0), labels: isNames, people: isNames },
   rerun: { repo: isRepo, run: isNumber },
   // In every issue of the repo.
   renameLabel: { repo: isRepo, from: isText(100), to: isText(50) },
@@ -32,9 +36,26 @@ const ASKS = {
   options: { repo: isRepo },
   runs: { repo: isRepo },
   comment: { ...issue, comment: isNumber },
+  body: issue,
+  // A text as GitHub shows it.
+  preview: { repo: isRepo, text: isText(LONGEST_TEXT) },
+  // Issues and pull requests, the latest ones or those with these words.
+  refs: { repo: isRepo, words: isText(100, 0) },
+  templates: { repo: isRepo },
 };
 // Doing one of these twice leaves two of them.
 const ONCE = ['comment', 'create', 'rerun'];
+
+// Tells whether two texts are the same, without sending both.
+export function markOf(text) {
+  let a = 0x811c9dc5;
+  let b = 0x1000193;
+  for (let i = 0; i < text.length; i++) {
+    a = Math.imul(a ^ text.charCodeAt(i), 0x1000193);
+    b = Math.imul(b + text.charCodeAt(i), 0x5bd1e995) ^ (b >>> 13);
+  }
+  return `${text.length.toString(36)}-${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`.slice(0, 20);
+}
 
 function clean(shapes, name, from) {
   if (typeof name !== 'string' || !Object.hasOwn(shapes, name)) return null;
@@ -86,9 +107,9 @@ function reasonFor(status, message, path, isApp) {
 
 // `send(path, init)` asks api.github.com with the login of the caller. The login of a GitHub App reaches only the repos it was given.
 export function gitHub(send, { isApp = false } = {}) {
-  let login = '';
+  let user = null;
 
-  async function call(method, path, body) {
+  async function call(method, path, body, read = 'json') {
     let res;
     try {
       res = await send(path, { method, headers: { accept: 'application/vnd.github+json', ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
@@ -96,6 +117,7 @@ export function gitHub(send, { isApp = false } = {}) {
       const unclear = method === 'POST' && /\/(comments|issues|rerun-failed-jobs)$/.test(path);
       throw new Refused(unclear ? 'GitHub did not answer, so it may have happened or not. Look before you try again.' : 'GitHub is not answering.', 0);
     }
+    if (res.ok && read === 'text') return res.text();
     const data = await res.json().catch(() => null);
     if (res.ok) return data;
     const isLimit = res.status === 429 || (res.status === 403 && (res.headers.has('retry-after') || res.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(data?.message ?? '')));
@@ -111,7 +133,8 @@ export function gitHub(send, { isApp = false } = {}) {
   }
 
   const at = (t) => `/repos/${t.repo}/issues/${t.number}`;
-  const me = async () => (login ||= (await call('GET', '/user')).login);
+  const readMe = async () => (user ??= await call('GET', '/user'));
+  const me = async () => (await readMe()).login;
   // Everything up to a page that is not full.
   async function pages(path, most, listIn = (data) => data) {
     const found = [];
@@ -157,6 +180,11 @@ export function gitHub(send, { isApp = false } = {}) {
     async title(t) {
       await call('PATCH', at(t), { title: t.title });
     },
+    async body(t) {
+      const now = (await call('GET', at(t))).body ?? '';
+      if (markOf(now) !== t.mark) throw new Refused('The text was changed on GitHub meanwhile. Copy yours, then edit it again.', 409);
+      await call('PATCH', at(t), { body: t.body });
+    },
     async labels(t) {
       if (t.add.length) await call('POST', `${at(t)}/labels`, { labels: t.add });
       for (const name of t.remove) await call('DELETE', `${at(t)}/labels/${encodeURIComponent(name)}`).catch((e) => { if (e.status !== 404) throw e; });
@@ -178,7 +206,10 @@ export function gitHub(send, { isApp = false } = {}) {
   };
 
   const asks = {
-    me: async () => ({ me: await me() }),
+    async me() {
+      const { login, avatar_url: url } = await readMe();
+      return { me: login, picture: /^https:\/\/avatars\.githubusercontent\.com\/([\w/]+)/.exec(url)?.[1] ?? '' };
+    },
     async repos() {
       const all = isApp ? await givenRepos() : await pages('/user/repos?sort=pushed', 5);
       return all.filter((r) => !r.archived && r.has_issues && (r.permissions?.push || r.permissions?.triage)).map((r) => ({ id: r.node_id, name: r.full_name, isPrivate: r.private }));
@@ -192,8 +223,41 @@ export function gitHub(send, { isApp = false } = {}) {
       return runs.map((r) => ({ id: r.id, name: r.name ?? '', title: r.display_title, state: r.status === 'completed' ? r.conclusion : r.status, branch: r.head_branch ?? '', at: r.run_started_at ?? r.created_at, url: r.html_url }));
     },
     comment: async (t) => ({ body: (await ownComment(t)).body ?? '' }),
+    body: async (t) => ({ body: (await call('GET', at(t))).body ?? '' }),
+    preview: async ({ repo, text }) => ({ html: await call('POST', '/markdown', { text, mode: 'gfm', context: repo }, 'text') }),
+    async refs({ repo, words }) {
+      // Signs could turn the search to another repo.
+      const clean = words.replace(/[^\p{L}\p{N}_-]+/gu, ' ').replace(/(^|\s)-+/g, '$1').trim();
+      if (!clean) {
+        const list = await call('GET', `/repos/${repo}/issues?state=all&sort=updated&per_page=100`);
+        return list.map((i) => ({ number: i.number, title: i.title, state: i.pull_request?.merged_at ? 'MERGED' : i.state.toUpperCase(), isPull: !!i.pull_request }));
+      }
+      const fields = 'number title state repository { nameWithOwner }';
+      const found = await graph(`query($q: String!) { search(type: ISSUE, query: $q, first: 20) { nodes { __typename ... on Issue { ${fields} } ... on PullRequest { ${fields} } } } }`, { q: `repo:${repo} in:title ${clean}` });
+      return found.search.nodes.filter((n) => n?.repository?.nameWithOwner.toLowerCase() === repo.toLowerCase()).map((n) => ({ number: n.number, title: n.title, state: n.state, isPull: n.__typename === 'PullRequest' }));
+    },
+    async templates({ repo }) {
+      const [owner, name] = repo.split('/');
+      const own = templatesIn((await graph(TEMPLATES, { owner, name })).repository);
+      if (own.length || name === '.github') return own;
+      // Without its own, a repo uses the public ones of its owner.
+      const shared = await graph(TEMPLATES, { owner, name: '.github' }).catch(() => null);
+      return shared?.repository?.isPrivate === false ? templatesIn(shared.repository) : [];
+    },
   };
   return { write: (task) => writes[task.do](task), ask: (question) => asks[question.what](question) };
+}
+
+// The places where GitHub looks for templates of issues.
+const FOLDERS = ['.github', '', 'docs'].map((f) => (f ? `${f}/` : f));
+const FILES = '... on Blob { text }';
+const TEMPLATES = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { isPrivate ${FOLDERS.map((f, i) => `d${i}: object(expression: "HEAD:${f}ISSUE_TEMPLATE") { ... on Tree { entries { name object { ${FILES} } } } } f${i}: object(expression: "HEAD:${f}ISSUE_TEMPLATE.md") { ${FILES} }`).join(' ')} } }`;
+function templatesIn(found) {
+  const files = FOLDERS.flatMap((_, i) => [
+    ...(found?.[`d${i}`]?.entries ?? []).map((e) => ({ name: e.name, text: e.object?.text })),
+    { name: 'ISSUE_TEMPLATE.md', text: found?.[`f${i}`]?.text },
+  ]);
+  return files.filter((f) => /\.(md|ya?ml)$/i.test(f.name) && !/^config\./i.test(f.name) && f.text && f.text.length <= LONGEST_TEXT).slice(0, 30);
 }
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));

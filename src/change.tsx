@@ -6,21 +6,34 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
-import { type Asking, ask, closeIssues, createIssue, deleteComment, openWindow, type Options, readOptions, type Reason, rerun, type Run, setDraft, setLabels, setPeople, useActions, useDraft } from "@/lib/actions"
+import { type Asking, ask, closeIssues, createIssue, deleteComment, draftOf, openWindow, type Options, readOptions, readTemplates, type Reason, rerun, type Run, setDraft, setLabels, setPeople, useActions, useDraft } from "@/lib/actions"
 import { ago, type Issue, short, type Target } from "@/lib/issues"
 import { type KeyId, keyHint } from "@/lib/keys"
 import { isStroke } from "@/lib/shortcuts"
+import { readTemplate, type Template } from "@/lib/templates"
 import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
+import { MyAvatar, WritingBox } from "@/writing-box"
+import { InsertDrawer } from "@/writing-menu"
 
 const shut = () => openWindow(null)
 // Short ones are as high as their content.
 const SHORT = ["close", "delete"]
 const line = "h-11 w-full justify-start gap-3 px-3 font-normal [&_svg]:text-muted-foreground"
 
+// Escape ends the preview of a text first.
+const onEscapeKeyDown = (e: KeyboardEvent) => document.activeElement?.closest("[data-preview]") && e.preventDefault()
+
 // The window for every change that needs a choice or a text. One for the whole page, whoever opens it.
-export function ChangeWindow({ listed, onOpen }: { listed: Issue[]; onOpen: (t: Target) => void }) {
+export function ChangeWindow(props: { listed: Issue[]; onOpen: (t: Target) => void }) {
+  return (
+    <>
+      <Changes {...props} />
+      <InsertDrawer />
+    </>
+  )
+}
+function Changes({ listed, onOpen }: { listed: Issue[]; onOpen: (t: Target) => void }) {
   const { asking } = useActions()
   const phone = usePhone()
   // Keeps its content while it goes away.
@@ -31,11 +44,18 @@ export function ChangeWindow({ listed, onOpen }: { listed: Issue[]; onOpen: (t: 
   const onOpenChange = (open: boolean) => !open && shut()
   return phone ? (
     <Drawer key={last.asking.what} open={!!asking} onOpenChange={onOpenChange} expand={!SHORT.includes(last.asking.what)}>
-      <DrawerContent aria-describedby={undefined}>{body}</DrawerContent>
+      <DrawerContent aria-describedby={undefined} onEscapeKeyDown={onEscapeKeyDown}>
+        {body}
+      </DrawerContent>
     </Drawer>
   ) : (
     <Dialog open={!!asking} onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby={undefined} showCloseButton={false} className="top-[12vh] flex max-h-[76vh] translate-y-0 flex-col gap-0 overflow-hidden bg-popover p-0 sm:max-w-md">
+      <DialogContent
+        aria-describedby={undefined}
+        showCloseButton={false}
+        className={cn("top-[12vh] flex max-h-[76vh] translate-y-0 flex-col gap-0 overflow-hidden bg-popover p-0", last.asking.what === "create" ? "sm:max-w-2xl" : "sm:max-w-md")}
+        onEscapeKeyDown={onEscapeKeyDown}
+      >
         {body}
       </DialogContent>
     </Dialog>
@@ -274,20 +294,65 @@ function Delete({ target, comment }: { target: Target; comment: number }) {
 }
 
 const LAST_REPO = "issues-new-repo"
-export const lastRepo = () => localStorage.getItem(LAST_REPO) ?? ""
+// An issue that was begun goes on where it was.
+export const lastRepo = () => ((draftOf("new title") || draftOf("new body")) && draftOf("new repo")) || (localStorage.getItem(LAST_REPO) ?? "")
+const NEW = ["new title", "new body", "new repo", "new labels", "new people"]
+const namesIn = (draft: string) => draftOf(draft).split("\n").filter(Boolean)
+
+// Without templates, or when they can not be read, there is simply nothing to choose.
+function useTemplates(repo: string) {
+  const [templates, setTemplates] = useState<Template[]>([])
+  useEffect(() => {
+    let stopped = false
+    setTemplates([])
+    if (repo)
+      readTemplates(repo)
+        .then((files) => Promise.all(files.map(readTemplate)))
+        .then((all) => !stopped && setTemplates(all.filter((t) => t !== null)), () => {})
+    return () => {
+      stopped = true
+    }
+  }, [repo])
+  return templates
+}
+const BLANK: Template = { id: "", name: "Blank issue", about: "", title: "", body: "", labels: [], people: [] }
 
 function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => void }) {
   const { repos } = useActions()
   const [repo, setRepo] = useState(first)
-  const [page, setPage] = useState<"form" | "repo" | "labels" | "people">(first ? "form" : "repo")
-  const [labels, setLabelNames] = useState<string[]>([])
-  const [people, setPeopleNames] = useState<string[]>([])
+  const [page, setPage] = useState<"form" | "repo" | "template" | "labels" | "people">(first ? "form" : "repo")
+  // Labels and people of a draft belong to its repo.
+  const isDraft = draftOf("new repo") === first
+  const [labels, setLabelNames] = useState(() => (isDraft ? namesIn("new labels") : []))
+  const [people, setPeopleNames] = useState(() => (isDraft ? namesIn("new people") : []))
+  const [used, setUsed] = useState(BLANK)
+  const templates = useTemplates(repo)
   const [busy, setBusy] = useState(false)
   const title = useDraft("new title")
   const body = useDraft("new body")
   const from = useOptions(repo ? [repo] : [])
   const names = useMemo(() => [...repos.keys()].sort((a, b) => short(a).localeCompare(short(b))), [repos])
   const back = () => setPage("form")
+  useEffect(() => {
+    setDraft("new repo", repo)
+    setDraft("new labels", labels.join("\n"))
+    setDraft("new people", people.join("\n"))
+  }, [repo, labels, people])
+
+  async function start(next: Template) {
+    // What somebody wrote stays, and the template comes after it.
+    const isOwn = (text: string, of: "title" | "body") => !!text.trim() && !templates.some((t) => t[of] === text)
+    if (!isOwn(title, "title")) setDraft("new title", next.title)
+    setDraft("new body", !isOwn(body, "body") ? next.body : next.body ? `${body.trimEnd()}\n\n${next.body}` : body)
+    setUsed(next)
+    back()
+    // GitHub refuses labels and people that the repo does not have.
+    const has = await readOptions(repo).catch(() => null)
+    if (!has) return
+    const swap = (names: string[], old: string[], add: string[], all: string[]) => [...new Set([...names.filter((n) => !old.includes(n)), ...all.filter((n) => add.some((a) => a.toLowerCase() === n.toLowerCase()))])]
+    setLabelNames((names) => swap(names, used.labels, next.labels, has.labels.map((l) => l.name)))
+    setPeopleNames((names) => swap(names, used.people, next.people, has.people))
+  }
 
   async function save() {
     if (busy || !title.trim()) return
@@ -296,8 +361,7 @@ function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => 
     setBusy(false)
     if (!number) return
     localStorage.setItem(LAST_REPO, repo)
-    setDraft("new title", "")
-    setDraft("new body", "")
+    for (const draft of NEW) setDraft(draft, "")
     shut()
     onOpen({ repo, number })
   }
@@ -316,11 +380,25 @@ function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => 
             if (to !== repo) {
               setLabelNames([])
               setPeopleNames([])
+              setUsed(BLANK)
             }
             setRepo(to)
             back()
           }}
         />
+      </Frame>
+    )
+  if (page === "template")
+    return (
+      <Frame title="Template" onBack={back} className="px-2 pb-2">
+        {[...templates, BLANK].map((t) => (
+          <Button key={t.id} variant="ghost" className={cn(line, "h-auto min-h-11 py-2 whitespace-normal")} onClick={() => start(t)}>
+            <span className="min-w-0 flex-1 text-left wrap-anywhere">
+              {t.name}
+              {t.about && <span className="block text-xs text-pretty text-muted-foreground">{t.about}</span>}
+            </span>
+          </Button>
+        ))}
       </Frame>
     )
   if (page !== "form")
@@ -331,24 +409,33 @@ function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => 
     )
   const rows = [
     { to: "repo", text: "Repo", value: short(repo) },
+    ...(templates.length ? [{ to: "template", text: "Template", value: used.id && used.name } as const] : []),
     { to: "labels", text: "Labels", value: labels.join(", ") },
     { to: "people", text: "Assignees", value: people.join(", ") },
   ] as const
   return (
     <Frame title="New issue" action={<Act text={busy ? "Creating" : "Create"} disabled={busy || !title.trim()} onClick={save} />} className="space-y-2">
-      <Input autoFocus aria-label="Title" placeholder="Title" maxLength={256} className="max-md:h-11" disabled={busy} value={title} onChange={(e) => setDraft("new title", e.target.value)} />
-      <Textarea
-        aria-label="Description"
-        placeholder="Description"
-        maxLength={65_000}
-        className="min-h-32"
-        disabled={busy}
-        value={body}
-        onChange={(e) => setDraft("new body", e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save()
-        }}
-      />
+      <div className="flex gap-2">
+        <MyAvatar className="mt-1.5 max-md:mt-2.5" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <Input
+            autoFocus
+            aria-label="Title"
+            placeholder="Title"
+            maxLength={256}
+            className="max-md:h-11"
+            disabled={busy}
+            value={title}
+            onChange={(e) => setDraft("new title", e.target.value)}
+            onKeyDown={(e) => {
+              if (!isStroke(e.nativeEvent, "Mod+Enter")) return
+              e.preventDefault()
+              save()
+            }}
+          />
+          <WritingBox repo={repo} label="Description" placeholder="Description" fieldClass="min-h-32" disabled={busy} value={body} onChange={(to) => setDraft("new body", to)} onSend={save} />
+        </div>
+      </div>
       <div className="-mx-2">
         {rows.map((r) => (
           <Button key={r.to} variant="ghost" className={cn(line, "px-2 has-[>svg]:px-2 md:h-9")} disabled={busy} onClick={() => setPage(r.to)}>

@@ -1,7 +1,8 @@
 import { HoverCard as HoverCardPrimitive } from "radix-ui"
 import { useEffect, useRef, useState } from "react"
 import { HoverCard, HoverCardContent } from "@/components/ui/hover-card"
-import { Html, Tags, useDetail } from "@/issue-panel"
+import { Html } from "@/html"
+import { Tags, useDetail } from "@/issue-panel"
 import { ago, type Issue, type Target } from "@/lib/issues"
 
 let show: ((card: HTMLElement) => void) | null = null

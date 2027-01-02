@@ -37,6 +37,15 @@ const list = {
   github: { group: "Change", text: "Open on GitHub", keys: ["O"], words: "browser external" },
 
   send: { group: "Write", text: "Send or save", keys: ["Mod+Enter"], words: "comment submit labels people", isElsewhere: true },
+  bold: { group: "Write", text: "Bold", keys: ["Mod+B"], words: "format strong", isElsewhere: true },
+  italic: { group: "Write", text: "Italic", keys: ["Mod+I"], words: "format", isElsewhere: true },
+  code: { group: "Write", text: "Code", keys: ["Mod+E"], words: "format", isElsewhere: true },
+  link: { group: "Write", text: "Link", keys: ["Mod+K"], words: "format url address", isElsewhere: true },
+  preview: { group: "Write", text: "Preview", keys: ["Mod+Shift+P"], words: "look see markdown", isElsewhere: true },
+  insert: { group: "Write", text: "Insert a table, list or code", keys: ["/"], words: "format heading quote task block slash", isElsewhere: true },
+  mention: { group: "Write", text: "Mention a person", keys: ["@"], words: "people name at", isElsewhere: true },
+  refer: { group: "Write", text: "Link an issue or pull request", keys: ["#"], words: "number reference", isElsewhere: true },
+  emoji: { group: "Write", text: "Emoji", keys: [":"], words: "smile face picture", isElsewhere: true },
   movePanel: { group: "Panels", text: "Move the panel", keys: ["Mod+ArrowLeft", "Mod+ArrowRight"], words: "order drag column", isElsewhere: true },
 } satisfies Record<string, Shortcut>
 

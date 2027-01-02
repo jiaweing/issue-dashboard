@@ -1,6 +1,5 @@
-import DOMPurify from "dompurify"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, ExternalLinkIcon, LinkIcon, XIcon } from "lucide-react"
-import { createContext, memo, type ReactNode, type RefObject, use, useEffect, useMemo, useRef, useState } from "react"
+import { createContext, type ReactNode, type RefObject, use, useEffect, useMemo, useRef, useState } from "react"
 import { Skeleton } from "skullet/react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -8,18 +7,17 @@ import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/
 import { ResizableGrip } from "@/components/ui/resizable"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Editable, startEditing } from "@/editable"
+import { Html } from "@/html"
 import { setTitle, useActions } from "@/lib/actions"
 import { keyHint } from "@/lib/keys"
-import { ago, type Detail, isPlainClick, type Issue, keyOf, short, type Tag, type Target } from "@/lib/issues"
+import { ago, type Detail, type Issue, keyOf, short, type Tag, type Target } from "@/lib/issues"
 import { readDetail } from "@/lib/source"
 import { useSwipe } from "@/lib/touch"
 import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
-import { openPicture, Pictures, usePictures, type Viewer } from "@/pictures"
+import { Pictures, type Viewer } from "@/pictures"
 import { Avatar } from "@/tip"
-import { CommentBox, CommentForm, commentIn, IssueButtons, NoteText, OwnComment, useCommentEdit } from "@/writing"
-
-const ISSUE_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)(?:#.*)?$/
+import { CommentBox, commentIn, DESCRIPTION, IssueButtons, NoteText, OwnComment, TextForm, useTextEdit } from "@/writing"
 
 const sample: Detail = {
   title: "A short line that says what the issue is about",
@@ -34,14 +32,6 @@ const sample: Detail = {
   before: null,
   comments: ["a", "b"].map((id) => ({ id, by: "someone", at: new Date().toISOString(), url: "#", html: "<p>A comment that says what changed and what comes next for this issue.</p>" })),
 }
-
-DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-  if (node.tagName !== "A") return
-  node.setAttribute("target", "_blank")
-  node.setAttribute("rel", "noopener noreferrer")
-})
-const clean = (html: string) =>
-  DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "button"], FORBID_ATTR: ["style", "id", "name"] })
 
 const known = new Map<string, { detail: Detail; at: string | undefined; turn: number; loaded: number }>()
 // The links to private pictures stop working after five minutes.
@@ -112,26 +102,6 @@ export function useDetail(target: Target | null, at: string | undefined) {
   }
   return { detail, isOld, failed: detail ? null : failed, retry: () => setTries((n) => n + 1), more, loadingMore }
 }
-
-export const Html = memo(function Html({ html, repos, onOpen }: { html: string; repos: Set<string>; onOpen: (t: Target) => void }) {
-  const safe = useMemo(() => ({ __html: clean(html) }), [html])
-  const viewer = usePictures()
-  return (
-    <div
-      className="prose-issue"
-      onClick={(e) => {
-        const at = e.target as Element
-        if (isPlainClick(e) && openPicture(at, at.closest("[data-pictures]") ?? e.currentTarget, viewer)) return e.preventDefault()
-        const link = at.closest("a")
-        const found = link && isPlainClick(e) && ISSUE_URL.exec(link.href)
-        if (!found || !repos.has(found[1])) return
-        e.preventDefault()
-        onOpen({ repo: found[1], number: Number(found[2]) })
-      }}
-      dangerouslySetInnerHTML={safe}
-    />
-  )
-})
 
 type TagsProps = { labels: Tag[] | undefined; max?: number; onRename?: (from: string, to: string) => void; onRenaming?: (on: boolean) => void }
 export function Tags({ labels, max = 99, onRename, onRenaming }: TagsProps) {
@@ -232,7 +202,8 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   const { detail, isOld, failed, retry, more, loadingMore } = useDetail(target ?? last?.target ?? null, shown?.issue?.updatedAt)
 
   const { me, repos: writable, edits, note } = useActions()
-  const { edit, start, stop } = useCommentEdit(shown?.target)
+  const { edit, start, stop } = useTextEdit(shown?.target)
+  const writers = useMemo(() => (detail ? [{ login: detail.by, avatar: detail.avatar }, ...detail.comments.map((c) => ({ login: c.by, avatar: c.avatar }))] : []), [detail])
   const [isRenaming, setRenaming] = useState(false)
   useEffect(() => {
     stop()
@@ -335,7 +306,7 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
             {isRenaming && <p className="pt-1.5 text-xs text-muted-foreground">The new name shows in every issue of {short(repo)}.</p>}
           </div>
           {people.length > 0 && <p className="text-sm text-muted-foreground">Assigned to {people.join(", ")}</p>}
-          {mine && <IssueButtons issue={mine} onTitle={() => startEditing(text.current)} />}
+          {mine && <IssueButtons issue={mine} onTitle={() => startEditing(text.current)} onText={detail ? () => start(DESCRIPTION) : undefined} />}
         </div>
         {failed ? (
           <div className="space-y-3 py-8 text-center text-sm text-muted-foreground">
@@ -348,10 +319,14 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
           <Skeleton data={detail} sample={sample} label="Loading issue">
             {(d) => (
               <div className="space-y-6">
-                {d.html && <Html html={d.html} repos={repos} onOpen={onOpen} />}
+                {mine && edit?.comment === DESCRIPTION && edit.text !== null ? (
+                  <TextForm key={keyOf(mine)} target={shown.target} comment={DESCRIPTION} text={edit.text} people={writers} onDone={stop} />
+                ) : (
+                  d.html && <Html html={d.html} repos={repos} onOpen={onOpen} />
+                )}
                 {mine && (
                   <div data-reply="">
-                    <CommentBox key={keyOf(mine)} issue={mine} />
+                    <CommentBox key={keyOf(mine)} issue={mine} people={writers} />
                   </div>
                 )}
                 {d.total > 0 && (
@@ -372,7 +347,7 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
                           </a>
                           {id > 0 && <OwnComment target={shown.target} comment={id} onEdit={() => start(id)} />}
                         </div>
-                        {text === null ? <Html html={c.html} repos={repos} onOpen={onOpen} /> : <CommentForm target={shown.target} comment={id} text={text} onDone={stop} />}
+                        {text === null ? <Html html={c.html} repos={repos} onOpen={onOpen} /> : <TextForm target={shown.target} comment={id} text={text} people={writers} onDone={stop} />}
                       </article>
                       )
                     })}
@@ -391,9 +366,9 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
     </Pictures>
   )
 
-  // Escape ends an edit or closes an open picture first, then the issue.
+  // Escape ends a preview or an edit, or closes an open picture first, then the issue.
   const onEscapeKeyDown = (e: KeyboardEvent) => {
-    if (document.activeElement?.closest("[data-edit]")) return e.preventDefault()
+    if (document.activeElement?.closest("[data-edit], [data-preview]")) return e.preventDefault()
     if (!viewer.current?.isOpen()) return
     e.preventDefault()
     viewer.current.close()
