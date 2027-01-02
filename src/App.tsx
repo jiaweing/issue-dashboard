@@ -438,6 +438,9 @@ export default function App() {
   // The form takes the place of the lists until there is something to show.
   const start = !state && (!hasFeed ? !board : !!error && !!board)
 
+  // A phone has room for the numbers or for a time. Everything else shows as the dot and the line below.
+  const isTime = !status.why && /^\d/.test(status.text)
+
   return (
     <BoardName value={board}>
       <Owners value={owners}>
@@ -463,7 +466,7 @@ export default function App() {
                 )}
               </h1>
               {state && (
-                <span className="flex items-baseline gap-1.5" data-tip={`${sum("opened")} opened today\n${sum("closed")} closed today`}>
+                <span className={cn("flex items-baseline gap-1.5", isTime && "max-sm:hidden")} data-tip={`${sum("opened")} opened today\n${sum("closed")} closed today`}>
                   <Change n={sum("opened")} />
                   <Change n={sum("closed")} closed />
                   <span className="text-xs text-muted-foreground max-sm:hidden">today</span>
@@ -479,7 +482,7 @@ export default function App() {
                 onClick={refresh}
               >
                 <span className={cn("size-1.5 shrink-0 rounded-full", status.bad ? "bg-destructive" : status.text === "Live" ? "bg-open" : "bg-muted-foreground")} />
-                <span role="status" className={cn("max-w-48 truncate", status.text === "Live" ? "max-sm:sr-only" : "max-sm:max-w-20")}>
+                <span role="status" className={cn("max-w-48 truncate", !isTime && "max-sm:sr-only")}>
                   {status.text}
                 </span>
               </Button>
