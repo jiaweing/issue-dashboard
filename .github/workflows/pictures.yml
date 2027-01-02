@@ -1,0 +1,37 @@
+# Draws the banner and takes the screenshots of the README from the live site, by hand only.
+name: pictures
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Name in the banner
+        default: Issue dashboard
+      only:
+        description: What to make
+        type: choice
+        options: [all, banner, screens]
+      issue:
+        description: Public issue on the screenshots
+        default: /jiaweing/ground/7
+permissions:
+  contents: read
+jobs:
+  pictures:
+    # The app uses the font of the device. Windows has Segoe UI.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --ignore-scripts
+      - run: node docs/pictures/make.mjs pictures
+        env:
+          NAME: ${{ inputs.name }}
+          ONLY: ${{ inputs.only }}
+          ISSUE: ${{ inputs.issue }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 3
