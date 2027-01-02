@@ -15,13 +15,13 @@ import { isStroke } from "@/lib/shortcuts"
 import { readTemplate, type Template } from "@/lib/templates"
 import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
-import { Frame } from "@/parts"
+import { Frame, LoginButton } from "@/parts"
 import { WritingBox } from "@/writing-box"
 import { InsertDrawer } from "@/writing-menu"
 
 const shut = () => openWindow(null)
 // Short ones are as high as their content.
-const SHORT = ["close", "delete"]
+const SHORT = ["close", "delete", "login"]
 // A list brings its own space.
 const LIST = "pt-0 pb-2 md:pt-0 md:pb-2"
 const line = "h-11 w-full justify-start gap-3 px-3 font-normal [&_svg]:text-muted-foreground"
@@ -68,6 +68,7 @@ function Changes({ listed, onOpen }: { listed: Issue[]; onOpen: (t: Target) => v
 }
 
 function Body({ asking, listed, onOpen }: { asking: Asking; listed: Issue[]; onOpen: (t: Target) => void }) {
+  if (asking.what === "login") return <LogIn />
   if (asking.what === "close") return <Close {...asking} listed={listed} />
   if ("issues" in asking) return asking.only ? <ChooseOne kind={asking.only} issues={asking.issues} /> : <Choose what={asking.what} issues={asking.issues} />
   if (asking.what === "delete") return <Delete target={asking.target} comment={asking.comment} />
@@ -79,6 +80,13 @@ const Act = ({ text, id, disabled, onClick }: { text: string; id?: KeyId; disabl
   <Button size="sm" className="max-md:h-11" {...(id && { "data-tip": text, ...keyHint(id) })} disabled={disabled} onClick={onClick}>
     {text}
   </Button>
+)
+// What a change asks for while nobody is logged in.
+const LogIn = () => (
+  <Frame title="Log in to change issues" className="space-y-4">
+    <p className="text-sm text-muted-foreground">Changes are made with your own GitHub account, where GitHub lets it.</p>
+    <LoginButton isBack />
+  </Frame>
 )
 const nameOf = (issues: Issue[]) => (issues.length === 1 ? `#${issues[0].number}` : `${issues.length} issues`)
 

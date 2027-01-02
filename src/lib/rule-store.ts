@@ -1,8 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react"
 import { isSame, merge, type Rule, tidy } from "@/lib/rules"
 
-// The rules of every board, in this browser. The owner of the site's board and who is logged in also have them on the
-// server, for their other devices.
+// The rules of every board, in this browser. Who is logged in also has them on the server, for their other devices.
 const KEPT = "issues-rules"
 // `base` is what the server had last, `v` its version and `of` whose rules they are.
 type Kept = { rules: Rule[]; of?: string; v?: string; base?: Rule[] }
@@ -119,10 +118,10 @@ async function sync() {
   void sync()
 }
 
-// `who` is empty for visitors without a login. Theirs stay in this browser.
-export function useRuleSync(board: string, who: string, tag: string) {
+// `tag` is empty for visitors without a login. Theirs stay in this browser.
+export function useRuleSync(board: string, tag: string) {
   useEffect(() => {
-    if (!who) return
+    if (!tag) return
     const place = { board: keyOf(board), tag }
     here = place
     void sync()
@@ -134,5 +133,5 @@ export function useRuleSync(board: string, who: string, tag: string) {
       removeEventListener("focus", onShow)
       if (here === place) here = null
     }
-  }, [board, who, tag])
+  }, [board, tag])
 }

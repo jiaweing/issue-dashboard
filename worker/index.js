@@ -2,12 +2,13 @@
 // They are about public repos only, and nothing here changes anything on GitHub.
 // One issue with its comments is asked from the PC over a socket that the PC keeps open.
 // Somebody who logs in with GitHub reads and changes what their own account may, see login.js.
-// Their rules are kept too, see rules.js.
+// Their rules are kept too, see rules.js. Who may call what is in routes.js.
 import { DurableObject } from "cloudflare:workers"
 import { check } from "../actions.mjs"
 import { QUERIES } from "../queries.mjs"
 import { canLogin, finishLogin, keepCookie, Login, logout, mayRead, passOn, same, startLogin, visitorOf } from "./login.js"
-import { isBoard, readRules, Rules, rulesOf } from "./rules.js"
+import { ROUTES, routeOf } from "./routes.js"
+import { isBoard, moveOldRules, readRules, Rules, rulesOf } from "./rules.js"
 
 export { Login, Rules }
 
@@ -164,117 +165,110 @@ async function readWanted(req) {
   }
 }
 
+const refuse = (status) => json({ ok: false }, { status })
+
+// What each address of routes.js does. `user` and `session` are there where a login is needed. Nothing (null) is a 404.
+const DOES = {
+  "GET /api/state": async ({ url, board }) => json(await board.read(url.searchParams.get("v"))),
+
+  async "GET /api/issue"({ url, board }) {
+    const [repo, number, before, at] = ["repo", "number", "before", "at"].map((k) => url.searchParams.get(k) ?? "")
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[1-9]\d{0,8}$/.test(number) || !/^[\w=+/:-]{0,200}$/.test(before) || !/^[\dTZ:.-]{0,30}$/.test(at)) return refuse(400)
+    const answer = await board.issue(repo, Number(number), before, at)
+    return answer.status === 200 ? json(answer.body) : refuse(answer.status)
+  },
+
+  async "GET /api/history"({ board }) {
+    const text = await board.readPast()
+    return text ? json(text) : null
+  },
+
+  "GET /api/login": ({ req, env }) => (canLogin(env) ? startLogin(req, env) : null),
+  "GET /api/login/done": ({ req, env }) => (canLogin(env) ? finishLogin(req, env) : null),
+  async "GET /api/me"({ req, env, visitor }) {
+    if (!canLogin(env)) return null
+    const { user } = await visitor()
+    const me = user && { tag: user.tag, login: user.login, picture: user.picture, accounts: user.accounts }
+    const manage = env.GITHUB_APP ? `https://github.com/apps/${env.GITHUB_APP}/installations/new` : ""
+    return json({ can: true, me: me ?? null, manage }, me && { headers: { "set-cookie": keepCookie(req) } })
+  },
+  "POST /api/logout": async ({ req, env }) => json({ ok: true }, { headers: { "set-cookie": await logout(req, env) } }),
+
+  async "GET /api/rules"({ url, env, user }) {
+    const name = boardIn(url)
+    if (!isBoard(name)) return refuse(400)
+    await moveOldRules(env, user, name)
+    return json({ of: String(user.id), ok: true, ...(await rulesOf(env, user).read(name, user.tag)) })
+  },
+  async "PUT /api/rules"({ url, req, env, user }) {
+    const name = boardIn(url)
+    if (!isBoard(name)) return refuse(400)
+    const { sent, status } = await readRules(req)
+    if (!sent) return refuse(status)
+    const kept = await rulesOf(env, user).write(name, user.tag, sent)
+    return kept ? json({ of: String(user.id), ...kept }, { status: kept.ok ? 200 : 412 }) : refuse(507)
+  },
+
+  async "POST /api/my/do"({ req, session }) {
+    const { wanted, status: refused } = await readWanted(req)
+    if (!wanted) return refuse(refused)
+    const { status, body } = await session.act(wanted)
+    return json(body ?? { ok: false }, { status })
+  },
+  async "GET /api/github/*"({ url, req, visitor }) {
+    const path = url.pathname.slice("/api/github".length)
+    return mayRead(path) ? passOn(path + url.search, visitor, { accept: req.headers.get("accept") }) : refuse(403)
+  },
+  async "POST /api/github/graphql"({ req, visitor }) {
+    const { query, variables } = (await req.json().catch(() => null)) ?? {}
+    // Only the questions of the page. None of them changes anything.
+    return QUERIES.includes(query) ? passOn("/graphql", visitor, { accept: req.headers.get("accept"), body: JSON.stringify({ query, variables }) }) : refuse(403)
+  },
+
+  "POST /api/push": async ({ req, board }) => json(await board.push(await req.json())),
+  async "PUT /api/history"({ url, req, board }) {
+    const v = url.searchParams.get("v")
+    if (url.searchParams.get("for") !== "open" || !/^[\da-f]{16}$/.test(v ?? "")) return refuse(400)
+    // Reading the text here would cost more time than a free Worker has. The PC knows public repos only.
+    await board.keepPast(v, await req.text())
+    return json({ ok: true })
+  },
+  "GET /api/live": ({ req, board }) => (req.headers.get("upgrade") === "websocket" ? board.fetch(req) : refuse(426)),
+}
+const boardIn = (url) => (url.searchParams.get("board") ?? "").toLowerCase()
+
+// An address that is not in the table, or has no known caller there, must not go live.
+for (const name of new Set([...Object.keys(ROUTES), ...Object.keys(DOES)]))
+  if (!Object.hasOwn(DOES, name) || !["all", "login", "pc"].includes(ROUTES[name])) throw new Error(`${name} is missing in routes.js or in index.js`)
+
 export default {
   fetch: (req, env) =>
     answer(req, env).catch((e) => {
-      if (e instanceof Away) return json({ ok: false }, { status: 503 })
+      if (e instanceof Away) return refuse(503)
       throw e
     }),
 }
 
 async function answer(req, env) {
   const url = new URL(req.url)
-  const board = env.BOARD.get(env.BOARD.idFromName("main"))
-  const isOurs = req.headers.get("origin") === url.origin
+  const route = routeOf(req.method, url.pathname)
+  if (!route) return url.pathname.startsWith("/api/") ? refuse(404) : env.ASSETS.fetch(req)
+  const who = ROUTES[route]
+
+  if (who === "pc") {
+    if (!env.PUSH_KEY || !(await same(req.headers.get("authorization") ?? "", `Bearer ${env.PUSH_KEY}`))) return refuse(401)
+  } else if (req.method !== "GET" && req.headers.get("origin") !== url.origin) return refuse(403)
+
   const visitor = async () => {
     const found = await visitorOf(req, env)
     if (found.away) throw new Away()
     return found
   }
-  const isOwner = (user) => !!env.OWNER_ID && String(user?.id) === env.OWNER_ID
-  const isPc = async () => !!env.PUSH_KEY && same(req.headers.get("authorization") ?? "", `Bearer ${env.PUSH_KEY}`)
+  const { user, session } = who === "login" ? await visitor() : {}
+  if (who === "login" && !user) return refuse(401)
+  // The page still belongs to an earlier login of this browser.
+  if (who === "login" && req.headers.get("x-login") !== user.tag) return refuse(409)
 
-  if (url.pathname === "/api/state" && req.method === "GET") {
-    return json(await board.read(url.searchParams.get("v")))
-  }
-  if (url.pathname === "/api/issue" && req.method === "GET") {
-    const [repo, number, before, at] = ["repo", "number", "before", "at"].map((k) => url.searchParams.get(k) ?? "")
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[1-9]\d{0,8}$/.test(number) || !/^[\w=+/:-]{0,200}$/.test(before) || !/^[\dTZ:.-]{0,30}$/.test(at)) {
-      return json({ ok: false }, { status: 400 })
-    }
-    const answer = await board.issue(repo, Number(number), before, at)
-    return answer.status === 200 ? json(answer.body) : json({ ok: false }, { status: answer.status })
-  }
-  if (url.pathname === "/api/rules" && (req.method === "GET" || req.method === "PUT")) {
-    if (req.method === "PUT" && !isOurs) return json({ ok: false }, { status: 403 })
-    const name = (url.searchParams.get("board") ?? "").toLowerCase()
-    if (!isBoard(name)) return json({ ok: false }, { status: 400 })
-    const { user } = await visitor()
-    if (!user) return json({ ok: false }, { status: 401 })
-    // The page still belongs to an earlier login of this browser.
-    if (req.headers.get("x-login") !== user.tag) return json({ ok: false }, { status: 409 })
-    const isOwn = !name && isOwner(user)
-    const store = rulesOf(env, isOwn ? null : user)
-    const login = isOwn ? "" : user.tag
-    const of = isOwn ? "own" : String(user.id)
-    if (req.method === "GET") return json({ of, ok: true, ...(await store.read(name, login)) })
-    const { sent, status: refused } = await readRules(req)
-    if (!sent) return json({ ok: false }, { status: refused })
-    const kept = await store.write(name, login, sent)
-    return kept ? json({ of, ...kept }, { status: kept.ok ? 200 : 412 }) : json({ ok: false }, { status: 507 })
-  }
-
-  if (canLogin(env)) {
-    if (url.pathname === "/api/login" && req.method === "GET") return startLogin(req, env)
-    if (url.pathname === "/api/login/done" && req.method === "GET") return finishLogin(req, env)
-    if (url.pathname === "/api/me" && req.method === "GET") {
-      const { user } = await visitor()
-      const me = user && { tag: user.tag, login: user.login, picture: user.picture, accounts: user.accounts, owner: isOwner(user) }
-      const manage = env.GITHUB_APP ? `https://github.com/apps/${env.GITHUB_APP}/installations/new` : ""
-      return json({ can: true, me: me ?? null, manage }, me && { headers: { "set-cookie": keepCookie(req) } })
-    }
-    if (url.pathname === "/api/my/do" && req.method === "POST") {
-      if (!isOurs) return json({ ok: false }, { status: 403 })
-      const { user, session } = await visitor()
-      if (!user) return json({ ok: false }, { status: 401 })
-      // The page still belongs to an earlier login of this browser.
-      if (req.headers.get("x-login") !== user.tag) return json({ ok: false }, { status: 409 })
-      const { wanted, status: refused } = await readWanted(req)
-      if (!wanted) return json({ ok: false }, { status: refused })
-      const { status, body } = await session.act(wanted)
-      return json(body ?? { ok: false }, { status })
-    }
-    if (url.pathname.startsWith("/api/github/")) {
-      const path = url.pathname.slice("/api/github".length)
-      const asks = path === "/graphql" && req.method === "POST"
-      if (asks ? !isOurs : !(req.method === "GET" && mayRead(path))) return json({ ok: false }, { status: 403 })
-      let body
-      if (asks) {
-        const { query, variables } = await req.json().catch(() => ({}))
-        if (!QUERIES.includes(query)) return json({ ok: false }, { status: 403 })
-        body = JSON.stringify({ query, variables })
-      }
-      return passOn(path + url.search, visitor, { accept: req.headers.get("accept"), body })
-    }
-  }
-  // Also where nobody can log in: this device forgets the private link.
-  if (url.pathname === "/api/logout" && req.method === "POST") {
-    if (!isOurs) return json({ ok: false }, { status: 403 })
-    const headers = new Headers({ "set-cookie": "view=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict" })
-    headers.append("set-cookie", await logout(req, env))
-    return json({ ok: true }, { headers })
-  }
-  if (url.pathname === "/api/push" && req.method === "POST") {
-    if (!(await isPc())) return json({ ok: false }, { status: 401 })
-    return json(await board.push(await req.json()))
-  }
-  if (url.pathname === "/api/history" && req.method === "GET") {
-    const text = await board.readPast()
-    return text ? json(text) : json({ ok: false }, { status: 404 })
-  }
-  if (url.pathname === "/api/history" && req.method === "PUT") {
-    if (!(await isPc())) return json({ ok: false }, { status: 401 })
-    const v = url.searchParams.get("v")
-    if (url.searchParams.get("for") !== "open" || !/^[\da-f]{16}$/.test(v ?? "")) return json({ ok: false }, { status: 400 })
-    // Reading the text here would cost more time than a free Worker has. The PC knows public repos only.
-    await board.keepPast(v, await req.text())
-    return json({ ok: true })
-  }
-  if (url.pathname === "/api/live") {
-    if (!(await isPc())) return json({ ok: false }, { status: 401 })
-    if (req.headers.get("upgrade") !== "websocket") return json({ ok: false }, { status: 426 })
-    return board.fetch(req)
-  }
-  if (url.pathname.startsWith("/api/")) return json({ ok: false }, { status: 404 })
-  return env.ASSETS.fetch(req)
+  const board = env.BOARD.get(env.BOARD.idFromName("main"))
+  return (await DOES[route]({ req, env, url, board, user, session, visitor })) ?? refuse(404)
 }

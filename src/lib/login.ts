@@ -6,7 +6,7 @@ import { forgetRepos } from "@/lib/view"
 // What is kept here only says what to draw before the server answers.
 
 // `tag` is another one for each login, so that nothing goes on with the next one.
-export type Me = { tag: string; login: string; picture: string; owner: boolean; accounts: string[] }
+export type Me = { tag: string; login: string; picture: string; accounts: string[] }
 // `can` is false where the site has no login, such as a copy made of files only. `manage` is where repos are chosen for the app.
 type Login = { can: boolean; me: Me | null; manage: string }
 
@@ -16,6 +16,8 @@ export const START = "issues-board"
 // What somebody picked and searched last, for each account.
 export const MEMORY = "issues-memory"
 export const LAST_REPO = "issues-new-repo"
+// Where somebody was when a change asked for a login.
+const BACK = "issues-back"
 const NOBODY: Login = { can: false, me: null, manage: "" }
 
 function kept(): Login {
@@ -80,10 +82,14 @@ const TROUBLE: Record<string, string> = {
   refused: "GitHub refused the login. Log in again.",
   away: "GitHub is not answering. Log in again in a moment.",
 }
-// Runs before the page is drawn. Somebody who comes back from GitHub gets their own board. Answers what went wrong.
+export const keepPlace = () => sessionStorage.setItem(BACK, location.pathname)
+// Runs before the page is drawn. Somebody who comes back from GitHub goes on where they were asked to log in, or gets
+// their own board. Answers what went wrong.
 export async function arrive(): Promise<string | undefined> {
+  const back = sessionStorage.getItem(BACK)
+  sessionStorage.removeItem(BACK)
   const [, trouble, isIn] = /^#(?:login=(\w+)|(in))$/.exec(location.hash) ?? []
-  if (trouble || isIn) history.replaceState(history.state, "", location.pathname)
+  if (trouble || isIn) history.replaceState(history.state, "", back ?? location.pathname)
   const reading = readLogin()
   if (!isIn) {
     reading.catch(() => {})
@@ -91,12 +97,11 @@ export async function arrive(): Promise<string | undefined> {
   }
   await reading.catch(() => {})
   if (!login.me) return TROUBLE.away
-  if (login.me.owner) localStorage.removeItem(START)
-  else localStorage.setItem(START, boardOf(login.me))
+  if (!back) localStorage.setItem(START, boardOf(login.me))
 }
 
-// The board of somebody: the site's own one for its owner, and all of their accounts for everybody else.
-export const boardOf = (me: Me) => (me.owner ? "" : me.accounts.join("+"))
+// The board of somebody: all of their accounts. The site's own one shows everybody the same public repos.
+export const boardOf = (me: Me) => me.accounts.join("+")
 
 export async function logOut() {
   const res = await fetch("/api/logout", { method: "POST", signal: AbortSignal.timeout(20_000) }).catch(() => null)

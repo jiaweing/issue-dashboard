@@ -7,7 +7,7 @@ const repos = NAMES.map((name) => ({ name, url: `https://github.com/${name}`, is
 const LABELS = ["bug", "docs", "later", "area:web", "area:game", "priority:high", "priority:low"].map((name) => ({ name, color: "0e8a16" }))
 const issue = (repo: string, number: number, title: string) => ({ repo, number, title, url: `https://github.com/${repo}/issues/${number}`, state: "OPEN", what: "opened", createdAt: at, updatedAt: at, closedAt: null, by: "friend", labels: [], comments: 0 })
 const updates = [issue("acme/one", 1, "The door is stuck"), issue("acme/two", 2, "A window for the roof"), issue("zoo/bees", 3, "Honey is missing")]
-const me = { tag: "tag-1", login: "someone", picture: "", owner: true, accounts: ["someone"] }
+const me = { tag: "tag-1", login: "someone", picture: "", accounts: ["someone"] }
 
 // A board with repos of three owners that may all be changed. Nothing reaches GitHub.
 async function open(page: Page, baseURL: string, width = 1440) {
@@ -16,7 +16,7 @@ async function open(page: Page, baseURL: string, width = 1440) {
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url())
     if (url.origin !== new URL(baseURL).origin) return route.abort()
-    if (url.pathname === "/api/state") return route.fulfill({ json: { at: new Date().toISOString(), error: null, v: "1-own", state: { repos, updates, closed: [] } } })
+    if (url.pathname === "/api/state") return route.fulfill({ json: { at: new Date().toISOString(), error: null, v: "1-public", state: { repos, updates, closed: [] } } })
     if (url.pathname === "/api/me") return route.fulfill({ json: { can: true, me: site.me, manage: "" } })
     if (url.pathname === "/api/logout") {
       site.me = null
@@ -26,7 +26,7 @@ async function open(page: Page, baseURL: string, width = 1440) {
       const found = updates.find((i) => i.repo === url.searchParams.get("repo") && String(i.number) === url.searchParams.get("number"))
       return found ? route.fulfill({ json: { ...found, html: "<p>Text</p>", total: 0, before: null, comments: [] } }) : route.fulfill({ status: 404, body: "" })
     }
-    if (url.pathname !== "/api/do") return url.pathname.startsWith("/api/") ? route.fulfill({ status: 404, body: "" }) : route.continue()
+    if (url.pathname !== "/api/my/do") return url.pathname.startsWith("/api/") ? route.fulfill({ status: 404, body: "" }) : route.continue()
     const answers: Record<string, unknown> = { me: { me: "someone" }, repos: NAMES.map((name) => ({ name, isPrivate: false })), options: { labels: LABELS, people: ["someone", "another"] }, templates: [] }
     const { ask, tasks } = route.request().postDataJSON()
     return route.fulfill({ json: ask ? (answers[ask.what] ?? {}) : { results: tasks.map(() => ({})) } })
@@ -34,7 +34,7 @@ async function open(page: Page, baseURL: string, width = 1440) {
   await ready(page, () => page.goto("/"))
 }
 async function ready(page: Page, go: () => Promise<unknown>) {
-  const answer = page.waitForResponse((r) => r.url().endsWith("/api/do") && !!r.request().postData()?.includes('"repos"'))
+  const answer = page.waitForResponse((r) => r.url().endsWith("/api/my/do") && !!r.request().postData()?.includes('"repos"'))
   await go()
   await answer
   await expect(page.locator("[data-list] [data-key^=acme]").first()).toBeAttached()

@@ -1,5 +1,5 @@
-// Keeps the rules of somebody, so that all of their devices show the same cards: one object for the owner's board, and
-// one for each account that is logged in. The names in them may be private, so they go only to who they belong to.
+// Keeps the rules of somebody, so that all of their devices show the same cards: one object for each account that is
+// logged in. The names in them may be private, so they go only to who they belong to.
 import { DurableObject } from "cloudflare:workers"
 
 const MAX_BODY = 300_000
@@ -49,7 +49,16 @@ export class Rules extends DurableObject {
   }
 }
 
-export const rulesOf = (env, user) => env.RULES.get(env.RULES.idFromName(user ? `user:${user.id}` : "own"))
+export const rulesOf = (env, user) => env.RULES.get(env.RULES.idFromName(`user:${user.id}`))
+
+// The rules of OWNER_ID were kept apart once. They go to the login of that account, and to nobody else.
+export async function moveOldRules(env, user, board) {
+  if (!env.OWNER_ID || String(user.id) !== env.OWNER_ID || ![user.accounts.join("+").toLowerCase(), ""].includes(board)) return
+  const mine = rulesOf(env, user)
+  if ((await mine.read(board, user.tag)).v) return
+  const { rules } = await env.RULES.get(env.RULES.idFromName("own")).read("", "")
+  if (rules.length) await mine.write(board, user.tag, { v: "", rules })
+}
 
 // The names of a board as they are in its address. The site's own board has none.
 export const isBoard = (name) => /^[\w+-]{0,400}$/.test(name)

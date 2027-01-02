@@ -59,7 +59,7 @@ Every open issue, update and close across all your GitHub repos, on one live pag
 Public repos need no login. **Log in** uses your own GitHub account and opens the board of your account and organizations. It then looks every 10 seconds instead of every 30.
 
 - **Private repos** show after you choose them for the app on GitHub. Your account menu leads there, also later.
-- **You can change issues** and run failed Actions again in the repos that you chose and may write to. Everywhere else the buttons stay away.
+- **You can change issues** and run failed Actions again in the repos that you chose and may write to. Every change is made with your own login, and GitHub decides what it may do. Without a login each button asks for one.
 - **It cannot read your code.** The app may use only issues, Actions, pull requests (read) and the names of repos.
 - **Your login stays safe.** Your browser gets a cookie that scripts cannot read. GitHub's tokens stay sealed on the server, run out after 8 hours and are renewed there. **Log out** ends the token at GitHub too.
 - **Your rules** are kept for your other devices, and go with your last login. Without a login they stay in your browser.

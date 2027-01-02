@@ -1,5 +1,5 @@
-// Everything the page may change on GitHub, in one list. Your own board runs it on the PC, with the login that stays there.
-// On the boards of other names the Worker runs it for somebody who is logged in, and the browser for somebody with a token.
+// Everything the page may change on GitHub, in one list. On the site the Worker runs it with the login of who asks, and
+// the browser for somebody with a token of their own. Only the page on your own computer uses the login that is there.
 // `check` turns down whatever is not on the list.
 
 const MAX_TASKS = 300;
@@ -43,6 +43,9 @@ const ASKS = {
   refs: { repo: isRepo, words: isText(100, 0) },
   templates: { repo: isRepo },
 };
+// So that the tests forget none.
+export const TASKS = Object.keys(WRITES);
+export const QUESTIONS = Object.keys(ASKS);
 // Doing one of these twice leaves two of them.
 const ONCE = ['comment', 'create', 'rerun'];
 

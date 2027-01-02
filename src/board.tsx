@@ -8,7 +8,7 @@ import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/
 import { ForgetButton, Marked, PickerSection, PinButton, RowButton, sectionsOf } from "@/components/ui/picker-list"
 import { Editable, startEditing } from "@/editable"
 import { Tags } from "@/issue-panel"
-import { closeIssues, openWindow, type Reason, reopenIssues, setTitle, useActions, useMayWrite } from "@/lib/actions"
+import { askLogin, closeIssues, openWindow, type Reason, reopenIssues, setTitle, useActions, useMayWrite } from "@/lib/actions"
 import { countLink } from "@/lib/count"
 import { ago, type Issue, isPlainClick, keyOf, ownerOf, pathOf, type Repo, short } from "@/lib/issues"
 import { type KeyId, keyHint, KEYS, textOfKey } from "@/lib/keys"
@@ -355,7 +355,7 @@ export const visit = (url: string) => {
 type RepoMenuProps = { names: string[]; picked: string[]; wide: boolean; onPick: (names: string[]) => void; onPin: (names: string[]) => void; onCopy: (text: string) => void; children?: ReactNode }
 
 export function RepoMenu({ names, picked, wide, onPick, onPin, onCopy, children }: RepoMenuProps) {
-  const { repos } = useActions()
+  const { repos, guest } = useActions()
   const all = names.every((n) => picked.includes(n))
   const one = names.length === 1 ? names[0] : null
   return (
@@ -383,11 +383,11 @@ export function RepoMenu({ names, picked, wide, onPick, onPin, onCopy, children 
             <ExternalLinkIcon />
             Open on GitHub
           </Item>
-          <Item onSelect={() => (repos.has(one) ? openWindow({ what: "create", repo: one }) : visit(`https://github.com/${one}/issues/new`))}>
+          <Item onSelect={() => (guest || repos.has(one) ? openWindow({ what: "create", repo: one }) : visit(`https://github.com/${one}/issues/new`))}>
             <PlusIcon />
             New issue
           </Item>
-          {repos.has(one) && (
+          {(guest || repos.has(one)) && (
             <Item onSelect={() => openWindow({ what: "runs", repo: one })}>
               <PlayIcon />
               Actions
@@ -406,12 +406,13 @@ export function RepoMenu({ names, picked, wide, onPick, onPin, onCopy, children 
 export const linksOf = (issues: Issue[]) => issues.map((i) => i.url).join("\n")
 export const linesOf = (issues: Issue[]) => issues.map((i) => `${keyOf(i)} ${i.title}\n${i.url}`).join("\n")
 
-// Only for issues that may be changed from here.
+// Only for issues that may be changed from here. Who is not logged in sees what there is, and is asked to log in.
 function Changes({ issues, onClosed, onRename }: { issues: Issue[]; onClosed: () => void; onRename?: () => void }) {
-  const { repos } = useActions()
-  if (!issues.every((i) => repos.has(i.repo))) return null
+  const { repos, guest } = useActions()
+  if (!guest && !issues.every((i) => repos.has(i.repo))) return null
   const open = issues.filter((i) => i.state === "OPEN")
   const close = (reason: Reason) => {
+    if (askLogin()) return
     closeIssues(open, reason)
     onClosed()
   }
@@ -443,7 +444,7 @@ function Changes({ issues, onClosed, onRename }: { issues: Issue[]; onClosed: ()
         </Item>
       )}
       {onRename && (
-        <Item onSelect={onRename}>
+        <Item onSelect={() => askLogin() || onRename()}>
           <PencilIcon />
           Rename
           <Hint id="rename" />

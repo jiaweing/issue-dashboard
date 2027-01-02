@@ -1,6 +1,6 @@
 import { COMMENTS, REPOS } from "../../queries.mjs"
 import type { Detail, Issue, Repo, State, Tag, Target } from "@/lib/issues"
-import { canLogin, isLoggedIn, recheck } from "@/lib/login"
+import { canLogin, isLoggedIn, recheck, tagNow } from "@/lib/login"
 
 // Reads any account from GitHub, in the browser of the visitor. Only for somebody who is logged in, the questions go through
 // our server, which adds the login. Without a login or a token GitHub allows 60 questions an hour and 10 searches a minute, so the slow parts are asked rarely.
@@ -9,7 +9,14 @@ const API = "https://api.github.com"
 const TOKEN = "issues-token"
 const SNIPPET = 240
 export const readToken = () => localStorage.getItem(TOKEN) ?? ""
-export const saveToken = (token: string) => (token ? localStorage.setItem(TOKEN, token) : localStorage.removeItem(TOKEN))
+export function saveToken(token: string) {
+  if (token === readToken()) return
+  // What the last token could see, and what it was still changing, does not go on with the next one.
+  for (const key of Object.keys(localStorage)) if (key.startsWith("issues-last")) localStorage.removeItem(key)
+  localStorage.removeItem("issues-jobs")
+  if (token) localStorage.setItem(TOKEN, token)
+  else localStorage.removeItem(TOKEN)
+}
 
 // Whether GitHub knows who asks. Then it answers far more often, and shows what that account may see.
 export const isKnown = () => isLoggedIn() || !!readToken()
@@ -38,7 +45,7 @@ async function ask(path: string, { accept = "application/vnd.github+json", cache
     res = await fetch((mine ? "/api/github" : API) + path, {
       method: query ? "POST" : "GET",
       cache,
-      headers: { accept, ...(token && { authorization: `Bearer ${token}` }), ...(mine && query && { "content-type": "application/json" }) },
+      headers: { accept, ...(token && { authorization: `Bearer ${token}` }), ...(mine && { "x-login": tagNow() }), ...(mine && query && { "content-type": "application/json" }) },
       body: query && JSON.stringify({ query, variables }),
       signal: signal ? AbortSignal.any([signal, limit]) : limit,
     })
@@ -52,9 +59,10 @@ async function ask(path: string, { accept = "application/vnd.github+json", cache
     if (query && !body.data) throw new GitHubError("down", "GitHub is not answering")
     return query ? body.data : body
   }
-  if (res.status === 401 && mine) {
+  // 409: another login is in use by now.
+  if (mine && (res.status === 401 || res.status === 409)) {
     recheck()
-    throw new GitHubError("token", "You were logged out")
+    throw new GitHubError("token", res.status === 401 ? "You were logged out" : "Another login is in use now")
   }
   if (res.status === 401) throw new GitHubError("token", "GitHub refused the token")
   if (res.status === 429 || (res.status === 403 && (left === "0" || res.headers.has("retry-after")))) {

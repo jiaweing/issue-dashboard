@@ -1,8 +1,7 @@
-import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, PencilIcon, SettingsIcon, SmartphoneIcon, UsersIcon } from "lucide-react"
-import { QRCodeSVG } from "qrcode.react"
+import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, PencilIcon, SettingsIcon, UsersIcon } from "lucide-react"
 import { type FormEvent, type ReactNode, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { DialogTitle } from "@/components/ui/dialog"
 import { Drawer, DrawerBody, DrawerContent, DrawerHeader, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -13,7 +12,7 @@ import { say } from "@/lib/actions"
 import { checkNames, namesIn, readToken, saveToken } from "@/lib/github"
 import { isPlainClick } from "@/lib/issues"
 import { keyHint } from "@/lib/keys"
-import { boardOf, logOut, useLogin } from "@/lib/login"
+import { boardOf, keepPlace, logOut, useLogin } from "@/lib/login"
 import { fillOrder, sortHandle, useSortable } from "@/lib/panel-drag"
 import { type Settings, setSettings, SPEEDS, STAYS, THEMES, TINT_COLORS, TINTS, useSettings } from "@/lib/settings"
 import { cn } from "@/lib/utils"
@@ -218,6 +217,16 @@ const GitHubMark = () => (
   </svg>
 )
 
+// `isBack`: after the login somebody goes on where they are now.
+export const LoginButton = ({ isBack }: { isBack?: boolean }) => (
+  <Button asChild className="w-full max-md:h-11">
+    <a href="/api/login" onClick={isBack ? keepPlace : undefined}>
+      <GitHubMark />
+      Log in with GitHub
+    </a>
+  </Button>
+)
+
 // The account in the header: the way in, or who is logged in.
 export function AccountMenu({ onBoard }: { onBoard: (board: string) => void }) {
   const { can, me, manage } = useLogin()
@@ -391,12 +400,7 @@ export function BoardForm({ board, onBoard, className }: { board: string; onBoar
     <form onSubmit={open} className={cn("space-y-4", className)}>
       {can && !me && (
         <div className="space-y-2 pb-2">
-          <Button asChild className="w-full max-md:h-11">
-            <a href="/api/login">
-              <GitHubMark />
-              Log in with GitHub
-            </a>
-          </Button>
+          <LoginButton />
           <p className="text-xs text-muted-foreground">Opens the board of your own accounts, where you can change issues. Private repos show after you choose them on GitHub.</p>
         </div>
       )}
@@ -450,26 +454,5 @@ function Faces({ board }: { board: string }) {
         <img key={name} src={`https://github.com/${name}.png?size=40`} alt="" loading="lazy" className="size-5 rounded-full bg-foreground/10" />
       ))}
     </span>
-  )
-}
-
-export function PhoneLink({ url }: { url: string }) {
-  return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="icon" className="max-md:hidden" aria-label="Open on your phone" data-tip="Open on your phone">
-          <SmartphoneIcon />
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-xs">
-        <DialogHeader>
-          <DialogTitle>Open on your phone</DialogTitle>
-          <DialogDescription>Scan once to see your private repos there too.</DialogDescription>
-        </DialogHeader>
-        <div className="mx-auto rounded-lg bg-white p-4">
-          <QRCodeSVG value={url} size={208} />
-        </div>
-      </DialogContent>
-    </Dialog>
   )
 }

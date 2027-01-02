@@ -71,8 +71,8 @@ function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel,
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const isFound = (text: string) => find([text], q, (name) => ({ name })).length > 0
 
-  const { repos: writable } = useActions()
-  const canChange = about.length > 0 && about.every((i) => writable.has(i.repo))
+  const { repos: writable, guest } = useActions()
+  const canChange = about.length > 0 && (guest || about.every((i) => writable.has(i.repo)))
   const which = about.length === 1 ? `#${about[0].number}` : `${about.length} issues`
   const isOpen = about.some((i) => i.state === "OPEN")
   const actions: Action[] = [
@@ -87,7 +87,7 @@ function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel,
           { id: "people", key: "assign" as const, text: `Assign ${which}`, icon: <UserPlusIcon />, run: () => openWindow({ what: "people", issues: about }) },
         ]
       : []),
-    ...(writable.size ? [{ id: "new", key: "create" as const, text: "New issue", icon: <PlusIcon />, run: onNew }] : []),
+    ...(guest || writable.size ? [{ id: "new", key: "create" as const, text: "New issue", icon: <PlusIcon />, run: onNew }] : []),
     ...(other ? [{ id: "other", key: other === "Stats" ? ("toStats" as const) : ("toRepos" as const), text: `Go to ${other.toLowerCase()}`, icon: other === "Stats" ? <ChartColumnIcon /> : <Columns3Icon />, run: onOther }] : []),
     ...(Object.keys(LAYOUTS) as View["layout"][]).map((id) => {
       const Icon = LAYOUT_ICONS[id]
@@ -112,7 +112,7 @@ function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel,
   ]
 
   // One for every repo would fill the list, so they show up for the filtered repos and for what is typed.
-  for (const name of writable.keys()) {
+  for (const name of guest ? (data?.repos ?? []).map((r) => r.name) : writable.keys()) {
     const text = `Actions of ${short(name)}`
     if (words.length ? isFound(text) : view.repos.includes(name)) actions.push({ id: `runs ${name}`, text, icon: <PlayIcon />, run: () => openWindow({ what: "runs", repo: name }) })
   }

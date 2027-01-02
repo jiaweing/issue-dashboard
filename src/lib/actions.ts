@@ -4,8 +4,13 @@ import { readToken } from "@/lib/github"
 import { type Issue, keyOf, short, type State, type Tag, type Target } from "@/lib/issues"
 import { recheck, tagNow } from "@/lib/login"
 
-// Changes on GitHub. On the site's own feed the PC makes them, for devices that may see everything.
-// On the board of a name the server makes them for somebody who is logged in, and this browser for somebody with a token.
+// Changes on GitHub, always with the login of the person who makes them. GitHub decides what it may do.
+//   login  The server makes them, with the GitHub login of who is here.
+//   token  This browser makes them, with the token that somebody gave it.
+//   pc     Only on localhost: the computer that runs the page for itself, with its own login.
+//   guest  Nobody is logged in. The buttons are there, and each of them asks for a login.
+// Empty where nothing can be changed, such as a copy of the site without a login.
+export type Way = "login" | "token" | "pc" | "guest" | ""
 
 export type { Reason }
 export type Options = Answers["options"]
@@ -23,7 +28,11 @@ export type Asking =
   | { what: "labels" | "people"; issues: Issue[]; only?: "priority" | "type" }
   | { what: "delete"; target: Target; comment: number }
   | { what: "create" | "runs"; repo: string }
+  | { what: "login" }
 type Store = {
+  guest: boolean
+  // Whether it is still being asked what may be changed.
+  waiting: boolean
   me: string
   // The path of your picture on avatars.githubusercontent.com.
   picture: string
@@ -36,7 +45,7 @@ type Store = {
   asking: Asking | null
 }
 
-let store: Store = { me: "", picture: "", repos: new Map(), edits: new Map(), turns: new Map(), note: null, asking: null }
+let store: Store = { guest: false, waiting: false, me: "", picture: "", repos: new Map(), edits: new Map(), turns: new Map(), note: null, asking: null }
 const listeners = new Set<() => void>()
 function put(change: Partial<Store>) {
   store = { ...store, ...change }
@@ -50,7 +59,12 @@ export const useActions = () => useSyncExternalStore(listen, () => store)
 // Whether the issues of a repo may be changed from here.
 export const useMayWrite = (repo: string) => useSyncExternalStore(listen, () => store.repos.has(repo))
 export const isAsking = () => !!store.asking
-export const openWindow = (asking: Asking | null) => put({ asking })
+export const openWindow = (asking: Asking | null) => put({ asking: asking && store.guest ? { what: "login" } : asking })
+// True when nobody is logged in. Then the window asks for it, and nothing else happens.
+export function askLogin() {
+  if (store.guest) openWindow({ what: "login" })
+  return store.guest
+}
 
 let noteTimer = 0
 // `busy` notes stay until the next one.
@@ -76,7 +90,7 @@ const listenToDrafts = (tell: () => void) => {
 export const draftOf = (key: string) => sessionStorage.getItem(DRAFTS + key) ?? ""
 export const useDraft = (key: string) => useSyncExternalStore(listenToDrafts, () => draftOf(key))
 
-let board = ""
+let way: Way = ""
 let github: { token: string; go: ReturnType<typeof gitHub> } | null = null
 function withToken() {
   const token = readToken()
@@ -85,21 +99,22 @@ function withToken() {
   return github.go
 }
 
-// The login that makes the changes of this board, if one does.
-const byLogin = () => (board && tagNow()) || undefined
+// `mine` is the tag of the login that does it. Without one only the PC on localhost answers.
 const post = async (body: unknown, mine: string | undefined) => {
-  const res = await fetch(mine ? "/api/my/do" : "/api/do", { method: "POST", headers: { "content-type": "application/json", ...(mine && { "x-login": mine }) }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) }).catch(() => null)
-  if (mine && (res?.status === 401 || res?.status === 409)) recheck()
+  const isMine = mine !== undefined
+  const res = await fetch(isMine ? "/api/my/do" : "/api/do", { method: "POST", headers: { "content-type": "application/json", ...(isMine && { "x-login": mine }) }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) }).catch(() => null)
+  if (isMine && (res?.status === 401 || res?.status === 409)) recheck()
   return res
 }
-const why = (status: number | undefined, mine?: string) => (status === 401 ? "You were logged out. Log in again." : status === 409 ? "Another login is in use now, so this stopped." : mine && status !== 400 && status !== 413 ? "The server is not answering." : status === 403 ? "This device may not change anything here." : status === 400 || status === 413 ? "This is too long or not allowed." : "The computer that feeds this board is not answering.")
+const why = (status: number | undefined) => (status === 401 ? "You were logged out. Log in again." : status === 409 ? "Another login is in use now, so this stopped." : status === 400 || status === 413 ? "This is too long or not allowed." : "The server is not answering.")
+const mineNow = () => (way === "login" ? tagNow() : undefined)
 
 export async function ask<Q extends Question>(question: Q): Promise<Answers[Q["what"]]> {
-  const mine = byLogin()
-  if (board && !mine) return (await withToken().ask(question)) as Answers[Q["what"]]
-  const res = await post({ ask: question }, mine)
+  if (way === "token") return (await withToken().ask(question)) as Answers[Q["what"]]
+  if (way !== "login" && way !== "pc") throw new Error("Log in first.")
+  const res = await post({ ask: question }, mineNow())
   const body = await res?.json().catch(() => null)
-  if (!res?.ok || !body) throw new Error(body?.error ?? why(res?.status, mine))
+  if (!res?.ok || !body) throw new Error(body?.error ?? why(res?.status))
   return body
 }
 
@@ -121,21 +136,23 @@ const templates: Known<Answers["templates"]> = new Map()
 export const readTemplates = (repo: string) => remember(templates, repo, () => ask({ what: "templates", repo }))
 
 // Learns what may be changed from here. Without an answer, no button shows up.
-export function connect(to: string, on: boolean) {
-  board = to
+export function connect(by: Way) {
+  way = by
   options.clear()
   latest.clear()
   templates.clear()
-  put({ me: "", picture: "", repos: new Map() })
-  if (!on) return
+  const guest = by === "guest"
+  const waiting = !!by && !guest
+  put({ guest, waiting, me: "", picture: "", repos: new Map(), ...(!guest && store.asking?.what === "login" && { asking: null }) })
+  if (!waiting) return
   let stopped = false
   let timer = 0
   const read = async () => {
     try {
       const [{ me, picture = "" }, repos] = await Promise.all([ask({ what: "me" }), ask({ what: "repos" })])
       if (stopped) return
-      put({ me, picture, repos: new Map(repos.map((r) => [r.name, r.isPrivate])) })
-      for (const job of readJobs()) if (!!job.board === !!to && job.mine === byLogin()) follow(job)
+      put({ waiting: false, me, picture, repos: new Map(repos.map((r) => [r.name, r.isPrivate])) })
+      for (const job of readJobs()) if (job.by === by && job.mine === mineNow()) follow(job)
     } catch {
       if (!stopped) timer = window.setTimeout(read, 60_000)
     }
@@ -148,8 +165,8 @@ export function connect(to: string, on: boolean) {
 }
 
 // A job is kept in this browser until it ends, so it goes on after a refresh.
-// `mine`: the login of the visitor with which the server does it.
-type Saved = Job & { board: string; mine?: string; at: number }
+// `mine` is the tag of the login that does it.
+type Saved = Job & { by: Way; mine?: string; at: number }
 const JOBS = "issues-jobs"
 const MAX_TASKS = 300
 // The PC and the server know a finished job for two days. An older one could run twice.
@@ -185,7 +202,7 @@ async function runThere(job: Saved, onStep: () => void) {
       onStep()
       continue
     }
-    if (res && ([400, 401, 403, 409, 413].includes(res.status) || (res.status === 503 && !unclear && !job.results.length))) throw new Error(why(res.status, job.mine))
+    if (res && ([400, 401, 403, 409, 413].includes(res.status) || (res.status === 503 && !unclear && !job.results.length))) throw new Error(why(res.status))
     if (++unclear > 8) throw new Error("No answer, so it may have happened or not. Look before you try again.")
     await sleep(unclear * 1_000)
   }
@@ -212,7 +229,7 @@ async function follow(job: Saved, isNew = false): Promise<Result[]> {
   let broken = ""
   step()
   try {
-    await (job.board && !job.mine ? runHere(job, isNew, step) : runThere(job, step))
+    await (job.by === "token" ? runHere(job, isNew, step) : runThere(job, step))
   } catch (e) {
     broken = (e as Error).message
   }
@@ -251,12 +268,17 @@ async function follow(job: Saved, isNew = false): Promise<Result[]> {
 // Resolves to null when something failed. The note on screen says what.
 async function start(tasks: Task[], edits: [Issue, Edit][] = []) {
   if (!tasks.length) return []
+  if (askLogin()) return null
+  if (!way) {
+    say("Nothing can be changed from here", { bad: true })
+    return null
+  }
   if (tasks.length > MAX_TASKS) {
     say(`Up to ${MAX_TASKS} changes at once`, { bad: true })
     return null
   }
   const now = Date.now()
-  const job: Saved = { id: crypto.randomUUID(), board, mine: byLogin(), at: now, tasks, results: [] }
+  const job: Saved = { id: crypto.randomUUID(), by: way, mine: mineNow(), at: now, tasks, results: [] }
   keepJob(job)
   const all = new Map(store.edits)
   for (const [issue, edit] of edits) all.set(keyOf(issue), { ...all.get(keyOf(issue)), ...edit, since: now, done: 0 })

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ago, type Answer, type Detail, type Issue, type State, type Target } from "@/lib/issues"
 import { GitHubError, isKnown, readAccounts, readIssue } from "@/lib/github"
-import { tagNow } from "@/lib/login"
+import { canLogin, tagNow } from "@/lib/login"
 import { useSettings } from "@/lib/settings"
 import { type Row, rowsOf } from "@/lib/stats"
 
@@ -33,7 +33,9 @@ function saveLast(last: Last) {
 function readLast(board: string): Last | null {
   try {
     const last = JSON.parse(localStorage.getItem(`${LAST}:${board}`) ?? "null")
-    return last?.board === board && last.state?.repos ? last : null
+    if (last?.board !== board || !last.state?.repos) return null
+    // Where people log in, the site's own feed is public. What an older page kept of it may not be.
+    return board || !canLogin() || last.v.endsWith("-public") ? last : null
   } catch {
     return null
   }
@@ -41,13 +43,6 @@ function readLast(board: string): Last | null {
 
 // This site may have no feed: then every page is the page itself, not numbers.
 class NoFeed extends Error {}
-
-async function unlock() {
-  const key = /^#key=(.+)$/.exec(location.hash)?.[1]
-  if (!key) return
-  history.replaceState(history.state, "", location.pathname)
-  await fetch("/api/unlock", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key }) })
-}
 
 async function readFeed(v: string): Promise<Answer> {
   const res = await fetch(`/api/state?v=${encodeURIComponent(v)}`, { signal: AbortSignal.timeout(15_000) })
@@ -159,14 +154,12 @@ export function useIssues(board: string, login: string) {
     const onOnline = () => void ask()
     document.addEventListener("visibilitychange", onShow)
     window.addEventListener("online", onOnline)
-    unlock()
-      .catch(() => {})
-      .then(() => {
-        // Numbers from a moment ago are good enough, and GitHub counts every question.
-        if (!readNames || stopped || Date.now() - (saved?.at ?? 0) > VISITOR_MS) return ask()
-        setAnswer({ at: new Date(saved!.at!).toISOString(), error: null })
-        plan()
-      })
+    // Numbers from a moment ago are good enough, and GitHub counts every question.
+    if (!readNames || Date.now() - (saved?.at ?? 0) > VISITOR_MS) void ask()
+    else {
+      setAnswer({ at: new Date(saved!.at!).toISOString(), error: null })
+      plan()
+    }
     return () => {
       stopped = true
       clearTimeout(timer)
@@ -208,9 +201,9 @@ export function useIssues(board: string, login: string) {
                   ? { text: "Updating", bad: false }
                   : { text: answer.at ? `${ago(answer.at)} ago` : "No data yet", bad: true, why: "The computer that reads GitHub for this page has stopped sending numbers. Refreshing can't fix that. The page goes on by itself when the computer is back." }
                 : { text: "Live", bad: false }
-  // Whether this device may see everything on the site's own feed. Only then may it change something too.
+  // Only on the computer that runs the page for itself. There the feed has private repos, and changes go through its own login.
   const isMine = !board && hasFeed && !!last?.v && !last.v.endsWith("-public")
-  return { state: last?.state ?? null, isMine, fresh, clearFresh, status, error: answer?.error ?? null, phone: answer?.phone, h: answer ? (answer.h ?? "") : undefined, hasFeed, refresh }
+  return { state: last?.state ?? null, isMine, fresh, clearFresh, status, error: answer?.error ?? null, h: answer ? (answer.h ?? "") : undefined, hasFeed, refresh }
 }
 
 // The stats follow every minute. For the lists it only brings what has been quiet for long.
@@ -244,7 +237,7 @@ export function useHistory(h: string | undefined, on: boolean, every: number) {
   return { rows, failed: tries > 0 }
 }
 
-// The site knows the private repos of its owner. Everything else comes from GitHub.
+// The site knows the issues of its own feed. Everything else comes from GitHub.
 export async function readDetail(target: Target, more: { at?: string; before?: string }, board: string, signal?: AbortSignal): Promise<Detail> {
   const fromGitHub = () =>
     readIssue(target, more.before, signal).catch((e) => {

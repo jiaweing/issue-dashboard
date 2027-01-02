@@ -16,12 +16,13 @@ async function open(page: Page, baseURL: string, { path = "/", width = 1440 } = 
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url())
     if (url.origin !== new URL(baseURL).origin) return route.abort()
-    if (url.pathname === "/api/state") return route.fulfill({ json: { at: new Date().toISOString(), error: null, v: "1-own", state: { repos, updates, closed: [] } } })
+    if (url.pathname === "/api/me") return route.fulfill({ json: { can: true, me: { tag: "tag-1", login: "someone", picture: "", accounts: ["someone"] }, manage: "" } })
+    if (url.pathname === "/api/state") return route.fulfill({ json: { at: new Date().toISOString(), error: null, v: "1-public", state: { repos, updates, closed: [] } } })
     if (url.pathname === "/api/issue") {
       const found = updates.find((i) => i.repo === url.searchParams.get("repo") && String(i.number) === url.searchParams.get("number"))!
       return route.fulfill({ json: { ...found, html: "<p>Text</p>", total: 0, before: null, comments: [] } })
     }
-    if (url.pathname === "/api/do") {
+    if (url.pathname === "/api/my/do") {
       const body = route.request().postDataJSON()
       if (body.ask?.what === "me") return route.fulfill({ json: { me: "someone" } })
       if (body.ask?.what === "repos") return route.fulfill({ json: [{ name: MINE, isPrivate: false }] })
@@ -31,7 +32,7 @@ async function open(page: Page, baseURL: string, { path = "/", width = 1440 } = 
     }
     return url.pathname.startsWith("/api/") ? route.fulfill({ status: 404, body: "" }) : route.continue()
   })
-  const ready = page.waitForResponse((r) => r.url().endsWith("/api/do") && !!r.request().postData()?.includes('"repos"'))
+  const ready = page.waitForResponse((r) => r.url().endsWith("/api/my/do") && !!r.request().postData()?.includes('"repos"'))
   await page.goto(path)
   await ready
   await expect(page.locator("[data-list] [data-key^=acme]").first()).toBeAttached()

@@ -16,7 +16,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { startEditing } from "@/editable"
 import { BoardName, IssuePanel } from "@/issue-panel"
 import { KeyWindow } from "@/key-window"
-import { connect, openWindow, pruneEdits, renameLabel, reopenIssues, say, useActions, withEdits } from "@/lib/actions"
+import { askLogin, connect, openWindow, pruneEdits, renameLabel, reopenIssues, say, useActions, withEdits } from "@/lib/actions"
 import { focusedCard, focusKey, focusPanel, stepCard, stepPanel, useCardFocus } from "@/lib/card-focus"
 import { countPage } from "@/lib/count"
 import { readToken } from "@/lib/github"
@@ -39,7 +39,7 @@ import { OwnOrder } from "@/own-order"
 import { PanelFilter, UNFILTERED } from "@/panel-filter"
 import { isIn, PanelFind } from "@/panel-find"
 import { Panels, toTop } from "@/panels"
-import { AccountMenu, BoardForm, More, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
+import { AccountMenu, BoardForm, More, Pick, Pop, SettingsMenu } from "@/parts"
 import { isPeekShut, Peek, peekAt } from "@/peek"
 import { Pictures } from "@/pictures"
 import { HiddenCount, RuleChips } from "@/rule-bar"
@@ -53,6 +53,7 @@ const readStats = () => import("@/stats")
 const StatsPage = lazy(readStats)
 
 const SHOWN = 80
+const WAITING = "Your repos are still loading"
 const PAGES = { repos: "", updates: "/updates", closed: "/closed", stats: "/stats" }
 type Page = keyof typeof PAGES
 const ALL = Object.keys(PAGES) as Page[]
@@ -81,8 +82,6 @@ function routeNow(): Route {
   }
 }
 function firstRoute(): Route {
-  // The private link belongs to the site's own board.
-  if (location.hash.startsWith("#key=")) localStorage.removeItem(START)
   const route = routeNow()
   const own = startBoard()
   if (addressNow() !== location.pathname) history.replaceState(history.state, "", addressNow())
@@ -128,8 +127,8 @@ const isBehind = () => !!document.querySelector(["[role=dialog]:not([data-issue]
 export default function App() {
   const [{ board, page: wanted, target, from }, setRoute] = useState(firstRoute)
   const { can, me } = useLogin()
-  const { state: read, isMine, fresh, clearFresh, status, error, phone, h, hasFeed, refresh } = useIssues(board, me?.tag ?? "")
-  const { repos: writable, edits, note } = useActions()
+  const { state: read, isMine, fresh, clearFresh, status, error, h, hasFeed, refresh } = useIssues(board, me?.tag ?? "")
+  const { repos: writable, guest, waiting, edits, note } = useActions()
   const hasStats = !board && hasFeed
   const pages = hasStats ? ALL : WITHOUT_STATS
   const page = pages.includes(wanted) ? wanted : "repos"
@@ -145,7 +144,7 @@ export default function App() {
   // The rows of the stats around the open issue, as they were when it was opened.
   const [listed, setListed] = useState<Issue[]>([])
   const rules = useRules(board)
-  useRuleSync(board, me?.tag ?? (!board && isMine ? "own" : ""), me?.tag ?? "")
+  useRuleSync(board, me?.tag ?? "")
   // The panel that shows what its rules hide.
   const [peeked, setPeeked] = useState("")
   const [opening, setOpening] = useState(sharedAtStart)
@@ -198,9 +197,10 @@ export default function App() {
     return () => removeEventListener("hashchange", onHash)
   }, [])
   useEffect(countPage, [board, page, target?.repo, target?.number])
-  // On the board of a name, the visitor's own login or token decides what may be changed.
-  const who = board ? (me?.tag ?? readToken()) : ""
-  useEffect(() => connect(board, board ? !!who : isMine), [board, who, isMine])
+  // Only somebody's own login or token changes something, on every board.
+  const way = me ? "login" : isMine ? "pc" : readToken() ? "token" : can ? "guest" : ""
+  const who = way === "login" ? me!.tag : way === "token" ? readToken() : ""
+  useEffect(() => connect(way), [way, who])
   // Picks belong to the lists they were made in.
   useEffect(() => {
     setPicked([])
@@ -298,7 +298,7 @@ export default function App() {
   const at = around.findIndex((i) => sameIssue(i, target))
   const everyIssue = useMemo(() => new Map([...(state?.closed ?? []), ...(state?.rest ?? []), ...(state?.updates ?? [])].map((i) => [keyOf(i), i])), [state])
   const pickedIssues = picked.map((k) => everyIssue.get(k)).filter((i) => !!i)
-  const canChange = pickedIssues.length > 0 && pickedIssues.every((i) => writable.has(i.repo))
+  const canChange = pickedIssues.length > 0 && (guest || pickedIssues.every((i) => writable.has(i.repo)))
   const shownIssue = target ? (everyIssue.get(keyOf(target)) ?? around[at]) : undefined
   // An issue that leaves its list while it is open, such as by closing it, still has the next one after it.
   const place = useRef({ key: "", at: -1 })
@@ -382,9 +382,10 @@ export default function App() {
     const card = cardIssue()
     const about = target ? open() : one ? (card ?? (pickedIssues.length === 1 ? pickedIssues[0] : undefined)) : undefined
     const issues = about ? [about] : target ? [] : !one && pickedIssues.length ? pickedIssues : !one && card ? [card] : []
-    const no = target ? !mine.current && target.repo : issues.find((i) => !writable.has(i.repo))?.repo
-    if (no) return say(writable.size ? `The issues of ${short(no)} cannot be changed from here` : "Log in to change issues", { bad: true })
+    const no = guest ? "" : target ? !mine.current && target.repo : issues.find((i) => !writable.has(i.repo))?.repo
+    if (no) return say(waiting ? WAITING : `The issues of ${short(no)} cannot be changed from here`, { bad: !waiting })
     if (!issues.length) return say(one && pickedIssues.length > 1 ? "This works with one issue at a time" : "Go to an issue first, with J and K")
+    if (askLogin()) return
     run(issues)
   }
   function goTo(to: Page) {
@@ -474,7 +475,7 @@ export default function App() {
     },
     create: () => {
       const card = focusedCard()
-      if (!writable.size) return say("Log in to write issues", { bad: true })
+      if (!guest && !writable.size) return say(waiting ? WAITING : "No repo that you may write issues in", { bad: !waiting })
       newIssue(card && !target ? (isRepos(card) ? card.dataset.key : cardIssue()?.repo) : "")
     },
     rename: () =>
@@ -746,13 +747,12 @@ export default function App() {
                     {status.text}
                   </span>
                 </Button>
-                {phone && <PhoneLink url={phone} />}
                 {!start && (
                   <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Search" data-tip="Search" {...keyHint("commands")} onClick={() => setCommands(true)}>
                     <SearchIcon />
                   </Button>
                 )}
-                {!start && writable.size > 0 && (
+                {!start && (guest || writable.size > 0) && (
                   <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="New issue" data-tip="New issue" {...keyHint("create")} onClick={() => newIssue()}>
                     <PlusIcon />
                   </Button>

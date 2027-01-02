@@ -15,10 +15,11 @@ const past = { labels: [], repos: [MINE, OTHER].map((name) => ({ name, isPrivate
 
 type Rule = { id: string; name?: string; text: string; in: string[]; off?: boolean }
 const rule = (id: string, text: string, more: Partial<Rule> = {}): Rule => ({ id, text, in: ["board"], ...more })
-type Setup = { path?: string; width?: number; isOwn?: boolean; saved?: Rule[]; me?: object; server?: { v: string; rules: Rule[] }; onPut?: () => void }
+const SOMEONE = { tag: "tag-1", login: "someone", picture: "", accounts: ["someone"] }
+type Setup = { path?: string; width?: number; saved?: Rule[]; me?: object; server?: { v: string; rules: Rule[] }; onPut?: () => void }
 
 // Two repos with three open issues each. Nothing reaches GitHub, and the server for the rules is made up too.
-async function open(page: Page, baseURL: string, { path = "/", width = 1440, isOwn = false, saved, me, server, onPut }: Setup = {}) {
+async function open(page: Page, baseURL: string, { path = "/", width = 1440, saved, me, server, onPut }: Setup = {}) {
   const asked: { method: string; login?: string }[] = []
   const site = { me }
   await page.setViewportSize({ width, height: 800 })
@@ -26,7 +27,7 @@ async function open(page: Page, baseURL: string, { path = "/", width = 1440, isO
     const req = route.request()
     const { origin, pathname } = new URL(req.url())
     if (origin !== new URL(baseURL).origin) return route.abort()
-    if (pathname === "/api/state") return route.fulfill({ json: { at: new Date().toISOString(), error: null, h: "1", v: isOwn && (!me || site.me) ? "1-own" : "1-public", state: { repos, updates, closed: [] } } })
+    if (pathname === "/api/state") return route.fulfill({ json: { at: new Date().toISOString(), error: null, h: "1", v: "1-public", state: { repos, updates, closed: [] } } })
     if (pathname === "/api/history") return route.fulfill({ json: past })
     if (pathname === "/api/me" && me) return route.fulfill({ json: { can: true, me: site.me ?? null, manage: "" } })
     if (pathname === "/api/logout") {
@@ -231,11 +232,11 @@ test("a link that names a private repo is copied only after a warning", async ({
   await expect.poll(copied).toContain("acme%2Fmine")
 })
 
-test("the owner has the same rules on every device", async ({ page, baseURL }) => {
+test("somebody who is logged in has the same rules on every device", async ({ page, baseURL }) => {
   const server = { v: "1", rules: [rule("there", `-repo:${OTHER}`)] }
   let isFirst = true
   await open(page, baseURL!, {
-    isOwn: true,
+    me: SOMEONE,
     server,
     // Another device is faster once.
     onPut: () => {
@@ -258,8 +259,7 @@ test("the owner has the same rules on every device", async ({ page, baseURL }) =
 })
 
 test("rules go with the login", async ({ page, baseURL }) => {
-  const me = { tag: "tag-1", login: "someone", picture: "", owner: true, accounts: ["someone"] }
-  const asked = await open(page, baseURL!, { isOwn: true, me, server: { v: "1", rules: [rule("there", `-repo:${OTHER}`)] } })
+  const asked = await open(page, baseURL!, { me: SOMEONE, server: { v: "1", rules: [rule("there", `-repo:${OTHER}`)] } })
   await expect(rows(page)).toHaveCount(3)
   expect(asked.at(-1)).toEqual({ method: "GET", login: "tag-1" })
   await page.getByRole("button", { name: "Account of someone" }).click()

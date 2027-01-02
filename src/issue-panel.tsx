@@ -8,7 +8,7 @@ import { ResizableGrip } from "@/components/ui/resizable"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Editable, startEditing } from "@/editable"
 import { Html } from "@/html"
-import { setTitle, useActions } from "@/lib/actions"
+import { askLogin, setTitle, useActions } from "@/lib/actions"
 import { keyHint } from "@/lib/keys"
 import { memory } from "@/lib/memory"
 import { ago, type Detail, type Issue, keyOf, short, type Tag, type Target } from "@/lib/issues"
@@ -202,7 +202,7 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   const shown = target ? { target, issue } : last
   const { detail, isOld, failed, retry, more, loadingMore } = useDetail(target ?? last?.target ?? null, shown?.issue?.updatedAt)
 
-  const { me, repos: writable, edits, note } = useActions()
+  const { me, guest, repos: writable, edits, note } = useActions()
   const { edit, start, stop } = useTextEdit(shown?.target)
   const writers = useMemo(() => (detail ? [{ login: detail.by, avatar: detail.avatar }, ...detail.comments.map((c) => ({ login: c.by, avatar: c.avatar }))] : []), [detail])
   const [isRenaming, setRenaming] = useState(false)
@@ -255,8 +255,8 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   const people = change?.people ?? first?.people ?? second?.people ?? []
   const url = detail?.url ?? shown.issue?.url ?? `https://github.com/${repo}/issues/${number}`
   const Title = phone ? DrawerTitle : SheetTitle
-  // Set when this issue may be changed from here.
-  const mine: Issue | null = state && writable.has(repo) ? { what: "updated", updatedAt: "", closedAt: null, ...shown.issue, repo, number, url, title, state, labels, people } : null
+  // Set when this issue may be changed from here, and for who is not logged in yet. Theirs asks for the login first.
+  const mine: Issue | null = state && (guest || writable.has(repo)) ? { what: "updated", updatedAt: "", closedAt: null, ...shown.issue, repo, number, url, title, state, labels, people } : null
   mineRef.current = target ? mine : null
 
   const content: ReactNode = (
@@ -291,7 +291,7 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
       <DrawerBody ref={text} tabIndex={-1} data-pictures="" {...(phone && swipe)} className="space-y-6 px-4 pt-2 pb-10 outline-none md:px-6">
         <div className="space-y-3">
           <Title className="text-xl leading-snug wrap-anywhere">
-            <Editable key={keyOf(shown.target)} className="block" value={title} label="Title" canEdit={!!mine} onSave={(next) => mine && setTitle(mine, next)} />
+            <Editable key={keyOf(shown.target)} className="block" value={title} label="Title" canEdit={!!mine && !guest} onSave={(next) => mine && setTitle(mine, next)} />
           </Title>
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             {state && (
@@ -308,11 +308,11 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
             )}
           </div>
           <div key={`labels ${keyOf(shown.target)}`}>
-            <Tags labels={labels} onRename={mine ? (from, to) => onLabel(mine, from, to) : undefined} onRenaming={setRenaming} />
+            <Tags labels={labels} onRename={mine && !guest ? (from, to) => onLabel(mine, from, to) : undefined} onRenaming={setRenaming} />
             {isRenaming && <p className="pt-1.5 text-xs text-muted-foreground">The new name shows in every issue of {short(repo)}.</p>}
           </div>
           {people.length > 0 && <p className="text-sm text-muted-foreground">Assigned to {people.join(", ")}</p>}
-          {mine && <IssueButtons issue={mine} onTitle={() => startEditing(text.current)} onText={detail ? () => start(DESCRIPTION) : undefined} />}
+          {mine && <IssueButtons issue={mine} onTitle={() => askLogin() || startEditing(text.current)} onText={detail ? () => askLogin() || start(DESCRIPTION) : undefined} />}
         </div>
         {failed ? (
           <div className="space-y-3 py-8 text-center text-sm text-muted-foreground">
@@ -332,7 +332,13 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
                 )}
                 {mine && (
                   <div data-reply="">
-                    <CommentBox key={keyOf(mine)} issue={mine} people={writers} />
+                    {guest ? (
+                      <Button variant="secondary" className="w-full max-md:h-11" onClick={askLogin}>
+                        Log in to comment
+                      </Button>
+                    ) : (
+                      <CommentBox key={keyOf(mine)} issue={mine} people={writers} />
+                    )}
                   </div>
                 )}
                 {d.total > 0 && (

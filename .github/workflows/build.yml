@@ -14,15 +14,20 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: oven-sh/setup-bun@v2
       - run: bun install
-      - name: Types and build
+      - name: Types, build and who may do what
         run: |
           bun run typecheck & t=$!
           bun run build & b=$!
+          bun run test:rule & r=$!
           wait $t; tc=$?
           wait $b; bc=$?
-          exit $((tc + bc))
+          wait $r; rc=$?
+          exit $((tc + bc + rc))
         shell: bash --noprofile --norc {0}
       - uses: actions/upload-artifact@v4
         with:
