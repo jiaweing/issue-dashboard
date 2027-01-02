@@ -118,7 +118,8 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
   let totalAt = 0
   const keep = () => (readToken() ? 300_000 : 600_000)
   // A board that was open a moment ago goes on with its numbers, because GitHub counts every question.
-  if (last && Date.now() - lastAt < keep()) {
+  // Not with repos that only came from the issues, because the limit was reached before GitHub listed them. Those have no picture.
+  if (last && Date.now() - lastAt < keep() && last.repos.some((r) => r.picture)) {
     repos = last.repos
     total = last.total
     reposAt = totalAt = lastAt
