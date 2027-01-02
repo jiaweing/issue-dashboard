@@ -1,20 +1,20 @@
-// Runs on your PC. Reads GitHub with the signed-in `gh` account or GITHUB_TOKEN and serves the page on localhost.
-// With SITE it also sends the numbers to your Worker, which asks over a socket for single issues and for changes on GitHub.
-// The GitHub login never leaves this PC.
+// Runs on your PC, in one of two ways.
+// Without SITE: serves the page on localhost, for you alone, with the signed-in `gh` account or GITHUB_TOKEN. See local.mjs.
+// With SITE: sends the numbers of public repos to your Worker, which asks over a socket for single issues. Its token may
+// have no rights at all, so it reads what everybody can read and changes nothing. Visitors change issues with their own login.
 // No dependencies. Asks GitHub every 15 seconds while a page is open somewhere, else every 5 minutes.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { check, gitHub, work } from './actions.mjs';
 import { openHistory } from './history.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 try { process.loadEnvFile(join(here, '.env')); } catch { /* No file, no settings. */ }
-const { PORT: port = '4747', SITE = '', ACCOUNTS = '', GITHUB_TOKEN = '', PUSH_KEY, VIEW_KEY, LOCALAPPDATA = '' } = process.env;
+const { PORT: port = '4747', SITE = '', ACCOUNTS = '', GITHUB_TOKEN = '', PUSH_KEY, LOCALAPPDATA = '' } = process.env;
 const PORT = Number(port);
 const accounts = ACCOUNTS.toLowerCase().split(/[\s,+]+/).filter(Boolean);
 const POLL_MS = 15_000;
@@ -27,21 +27,17 @@ const BEAT_MS = 30_000;
 const HISTORY_MS = 60_000;
 const SNIPPET = 240;
 const GROUP = 16; // repos in one question
-const MINE_MS = 5 * 60_000;
-const ANSWER_MS = 2_000;
-const JOB_MS = 2 * 86_400_000;
 const FOLLOW_MS = 5_000;
 const MAX_BODY = 900_000;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const run = promisify(execFile);
 const dist = join(here, 'dist');
 const saved = join(here, 'repos.json');
-const jobsFile = join(here, 'jobs.json');
 const log = (...parts) => console.error(new Date().toISOString(), ...parts);
 
-// { push, view }: push lets this PC send numbers, view shows private repos on a device.
+// { push, github }: push lets this PC send numbers, github is the token without rights.
 const keys = !SITE ? null
-  : PUSH_KEY && VIEW_KEY ? { push: PUSH_KEY, view: VIEW_KEY }
+  : PUSH_KEY ? { push: PUSH_KEY, github: GITHUB_TOKEN }
   : await readFile(join(LOCALAPPDATA, 'issue-dashboard', 'keys.json'), 'utf8').then(JSON.parse, () => null);
 
 let token = '';
@@ -63,7 +59,17 @@ let limitedUntil = 0; // GitHub wants no questions before this time
 let discovering = false;
 const extras = new Map(); // issue id -> { at, by, avatar, labels, people, comments, comment }
 
+// A classic token without scopes says so in every answer. One that may do more, or does not say what it may, is not used.
+async function readPublicToken() {
+  const wanted = GITHUB_TOKEN || keys?.github;
+  if (!wanted) throw new Error('This server has no GitHub token for public data');
+  const res = await fetch('https://api.github.com/rate_limit', { headers: { authorization: `Bearer ${wanted}`, 'user-agent': 'issue-dashboard' }, signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  if (res.headers.get('x-oauth-scopes') !== '') throw new Error('The GitHub token of this server may do more than read public data');
+  return wanted;
+}
 async function readToken() {
+  if (SITE) { token = await readPublicToken(); return; }
   if (GITHUB_TOKEN) { token = GITHUB_TOKEN; return; }
   const { stdout } = await run('gh', ['auth', 'token'], { windowsHide: true });
   token = stdout.trim();
@@ -110,7 +116,7 @@ async function discover() {
   let after = null;
   do {
     const { viewer } = await gql(
-      `query($after: String) { viewer { repositories(first: 100, after: $after, isArchived: false,
+      `query($after: String) { viewer { repositories(first: 100, after: $after, isArchived: false, ${SITE ? 'privacy: PUBLIC,' : ''}
         ownerAffiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR]) {
         pageInfo { hasNextPage endCursor }
         nodes { id nameWithOwner isPrivate owner { login } open: issues(states: OPEN) { totalCount } all: issues { totalCount }
@@ -119,7 +125,7 @@ async function discover() {
     );
     const page = viewer.repositories;
     for (const r of page.nodes) {
-      if (accounts.length && !accounts.includes(r.owner.login.toLowerCase())) continue;
+      if ((SITE && r.isPrivate !== false) || (accounts.length && !accounts.includes(r.owner.login.toLowerCase()))) continue;
       const last = r.last.nodes[0];
       if (last) every.push({ id: r.id, name: r.nameWithOwner, isPrivate: r.isPrivate, open: r.open.totalCount, total: r.all.totalCount, last: last.updatedAt });
       if (r.open.totalCount || (last && Date.now() - Date.parse(last.updatedAt) < WEEK_MS)) found.push(r.id);
@@ -154,99 +160,6 @@ async function countToday(names) {
     names.map((name, i) => [name, { opened: data[`o${i}`]?.issueCount ?? 0, closed: data[`c${i}`]?.issueCount ?? 0 }]),
   );
   lastToday = Date.now();
-}
-
-// The same login, for the address of GitHub that changes things.
-const github = gitHub(async (path, init) => {
-  const go = () => fetch(`https://api.github.com${path}`, {
-    ...init,
-    headers: { ...init.headers, authorization: `Bearer ${token}`, 'user-agent': 'issue-dashboard' },
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!token) await readToken();
-  const res = await go();
-  if (res.status !== 401) return res;
-  await readToken();
-  return go();
-});
-
-// The repos that this login may write to. Nothing else can be changed from the page.
-let mine = { at: 0, list: [] };
-async function writable() {
-  if (Date.now() - mine.at > MINE_MS) {
-    // At GitHub's limit the list from before still holds. GitHub itself checks every change.
-    const list = await github.ask({ what: 'repos' }).catch((e) => { if (e.wait && mine.at) return null; throw e; });
-    if (!list) return mine.list;
-    mine = { at: Date.now(), list: list.filter((r) => !accounts.length || accounts.includes(r.name.split('/')[0].toLowerCase())) };
-  }
-  return mine.list;
-}
-async function findMine(name) {
-  const repo = (await writable()).find((r) => r.name === name);
-  if (!repo) throw new Error('This account may not write to this repo.');
-  return repo;
-}
-async function change(task) {
-  const repo = await findMine(task.repo);
-  const result = await github.write(task);
-  // The first issue of a repo brings it on the list, so the page can open it.
-  if (task.do === 'create' && !repos.includes(repo.id)) {
-    repos.push(repo.id);
-    await follow();
-  }
-  // A new name does not move the time of the issues, so their labels are read again.
-  if (task.do === 'renameLabel') for (const extra of extras.values()) if (extra.labels.some((l) => l.name === task.from)) extra.at = '';
-  return result;
-}
-
-// Jobs are on disk before they start. They go on without the page and after a restart, and the same job never runs twice.
-// A finished one keeps only its results, for a page that asks again.
-const jobs = new Map(await readFile(jobsFile, 'utf8').then((text) => JSON.parse(text).map((j) => [j.id, j]), () => []));
-const ending = new Map(); // job id -> promise of its end
-let line = Promise.resolve();
-let saving = Promise.resolve();
-const saveJobs = () => (saving = saving.then(async () => {
-  await writeFile(`${jobsFile}.new`, JSON.stringify([...jobs.values()]));
-  await rename(`${jobsFile}.new`, jobsFile);
-}).catch((e) => log('jobs:', e.message)));
-
-// One after the other, as GitHub asks for.
-function queue(job) {
-  line = line.then(async () => {
-    await saveJobs();
-    await work(job, change, saveJobs);
-    Object.assign(job, { done: true, tasks: [] });
-    await saveJobs();
-    follow();
-  }).catch((e) => log('jobs:', e.message)).finally(() => ending.delete(job.id));
-  ending.set(job.id, line);
-}
-function begin({ id, tasks }) {
-  if (jobs.has(id)) return jobs.get(id);
-  for (const [key, old] of jobs) if (old.done && Date.now() - old.at > JOB_MS) jobs.delete(key);
-  const job = { id, at: Date.now(), tasks, results: [] };
-  jobs.set(id, job);
-  queue(job);
-  return job;
-}
-
-// Answers a question, or starts a job. A long job answers with what is done so far, and the page asks again.
-async function act(body) {
-  const wanted = check(body);
-  if (!wanted) return { status: 400 };
-  try {
-    if (wanted.job) {
-      const job = begin(wanted.job);
-      await Promise.race([ending.get(job.id), sleep(ANSWER_MS)]);
-      return { status: 200, body: JSON.stringify({ results: job.results }) };
-    }
-    const { ask } = wanted;
-    if (ask.repo) await findMine(ask.repo);
-    return { status: 200, body: JSON.stringify(ask.what === 'repos' ? await writable() : await github.ask(ask)) };
-  } catch (e) {
-    log('ask:', e.message);
-    return { status: 422, body: JSON.stringify({ error: e.message }) };
-  }
 }
 
 const near = (a, b) => a && b && Math.abs(Date.parse(a) - Date.parse(b)) < 5_000;
@@ -355,7 +268,7 @@ async function poll() {
   if (!repos.length) return;
   try {
     const groups = Array.from({ length: Math.ceil(repos.length / GROUP) }, (_, i) => repos.slice(i * GROUP, i * GROUP + GROUP));
-    const list = (await Promise.all(groups.map(readRepos))).flat().filter((r) => r?.open && r.recent?.nodes && r.closed?.nodes);
+    const list = (await Promise.all(groups.map(readRepos))).flat().filter((r) => r?.open && r.recent?.nodes && r.closed?.nodes && (!SITE || r.isPrivate === false));
     if (Date.now() - lastToday > TODAY_MS) {
       await countToday(list.map((r) => r.nameWithOwner)).catch((e) => log('today:', e.message));
     }
@@ -389,21 +302,18 @@ async function send(body) {
   return res.json();
 }
 
-// Two texts: one for your own devices, one with public repos only. Sent when they changed, at most once a minute.
+// The stats, about public repos only. Sent when they changed, at most once a minute.
 async function sendHistory(has) {
   const { texts } = history;
-  if (!texts || Date.now() - lastHistory < HISTORY_MS) return;
-  for (const who of ['open', 'all']) {
-    if (has[who] === texts.v[who]) continue;
-    lastHistory = Date.now();
-    const res = await fetch(`${SITE}/api/history?for=${who}&v=${texts.v[who]}`, {
-      method: 'PUT',
-      headers: { authorization: `Bearer ${keys.push}`, 'content-type': 'text/plain' },
-      body: texts[who],
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!res.ok) throw new Error(`site answered ${res.status} to the history`);
-  }
+  if (!texts || has.open === texts.v.open || Date.now() - lastHistory < HISTORY_MS) return;
+  lastHistory = Date.now();
+  const res = await fetch(`${SITE}/api/history?for=open&v=${texts.v.open}`, {
+    method: 'PUT',
+    headers: { authorization: `Bearer ${keys.push}`, 'content-type': 'text/plain' },
+    body: texts.open,
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`site answered ${res.status} to the history`);
 }
 
 async function sync(polled) {
@@ -427,7 +337,7 @@ async function sync(polled) {
   }
 }
 
-// Keeps a socket to the Worker open, so the page can ask for one issue at any time.
+// Keeps a socket to the Worker open, so the page can ask for one issue at any time. It answers nothing else.
 function listen(wait = 2_000) {
   if (!keys) return;
   const socket = new WebSocket(`${SITE.replace('http', 'ws')}/api/live`, { headers: { authorization: `Bearer ${keys.push}` } });
@@ -451,7 +361,7 @@ function listen(wait = 2_000) {
     heard = Date.now();
     if (data === 'pong') return;
     const question = JSON.parse(data);
-    const answer = question.do ? await act(question.do) : await readIssue(question);
+    const answer = await readIssue(question);
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ id: question.id, ...answer }));
   };
 }
@@ -486,6 +396,32 @@ async function readAgain() {
   }
 }
 
+// What changes something exists only here on localhost, where nobody but you is.
+const local = SITE ? null : await (await import('./local.mjs')).openLocal({
+  file: join(here, 'jobs.json'), accounts, log, follow,
+  async send(path, init) {
+    const go = () => fetch(`https://api.github.com${path}`, {
+      ...init,
+      headers: { ...init.headers, authorization: `Bearer ${token}`, 'user-agent': 'issue-dashboard' },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!token) await readToken();
+    const res = await go();
+    if (res.status !== 401) return res;
+    await readToken();
+    return go();
+  },
+  async changed(task, repo) {
+    // The first issue of a repo brings it on the list, so the page can open it.
+    if (task.do === 'create' && !repos.includes(repo.id)) {
+      repos.push(repo.id);
+      await follow();
+    }
+    // A new name does not move the time of the issues, so their labels are read again.
+    if (task.do === 'renameLabel') for (const extra of extras.values()) if (extra.labels.some((l) => l.name === task.from)) extra.at = '';
+  },
+});
+
 async function readBody(req) {
   let text = '';
   for await (const part of req.setEncoding('utf8')) if ((text += part).length > MAX_BODY) return null;
@@ -496,6 +432,8 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 createServer(async (req, res) => {
   // Only this PC, and only under its own name, so other websites can't read it.
   if (![`localhost:${PORT}`, `127.0.0.1:${PORT}`].includes(req.headers.host)) return res.writeHead(403).end();
+  // The site has the login with GitHub, and with it everything that somebody may see and change.
+  if (SITE) return res.writeHead(302, { location: SITE + (/^\/[^/\\]/.test(req.url) ? req.url : '/') }).end();
   const url = new URL(req.url, `http://localhost:${PORT}`);
   if (url.pathname === '/api/state') {
     const opened = Date.now() - lastLocal > WATCH_MS;
@@ -503,7 +441,7 @@ createServer(async (req, res) => {
     if (opened) turn();
     const same = url.searchParams.get('v') === meta.v;
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    return res.end(JSON.stringify({ ...meta, h: history.texts?.v.all, phone: keys ? `${SITE}/#key=${keys.view}` : undefined, state: same || !state ? undefined : state }));
+    return res.end(JSON.stringify({ ...meta, h: history.texts?.v.all, state: same || !state ? undefined : state }));
   }
   if (url.pathname === '/api/issue') {
     const { status, body } = await readIssue(Object.fromEntries(url.searchParams));
@@ -513,7 +451,7 @@ createServer(async (req, res) => {
   if (url.pathname === '/api/do' && req.method === 'POST') {
     // A page of another website can send here too, but not under this address.
     const isOwn = req.headers.origin === `http://${req.headers.host}` && /^application\/json\b/.test(req.headers['content-type'] ?? '');
-    const { status, body } = isOwn ? await act(await readBody(req)) : { status: 403 };
+    const { status, body } = isOwn ? await local.act(await readBody(req)) : { status: 403 };
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     return res.end(body ?? '{"ok":false}');
   }
@@ -536,6 +474,6 @@ createServer(async (req, res) => {
   console.log(`http://localhost:${PORT}`);
   turn();
   listen();
-  for (const job of jobs.values()) if (!job.done) queue(job);
+  local?.goOn();
   setInterval(turn, POLL_MS);
 });
