@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test"
+import { headline, inRepos, rows } from "./numbers"
 
 const MINUTE = 60_000
 const DAY = 1440 * MINUTE
@@ -66,25 +67,6 @@ async function open(page: Page, baseURL: string, { path = "/", width = 1440, vie
   )
   await page.goto(path)
 }
-
-const headline = (page: Page) => page.getByRole("heading", { level: 1 })
-// The numbers of the rows that are open, or closed.
-const rows = (page: Page, panel: string, state: "Open" | "Closed") =>
-  page.evaluate(
-    ([panel, state]) =>
-      [...document.querySelectorAll<HTMLElement>(`[data-panel="${panel}"] [data-key^="acme/"]`)]
-        .filter((row) => [...row.querySelectorAll<HTMLElement>("[data-tip]")].some((el) => el.dataset.tip!.includes(`\n${state}`)))
-        .map((row) => Number(row.dataset.key!.split("#")[1]))
-        .sort((a, b) => a - b),
-    [panel, state],
-  )
-// What the shown repos say, of the picked ones when there are some.
-const inRepos = (page: Page) =>
-  page.evaluate(() => {
-    const all = [...document.querySelectorAll<HTMLElement>('[data-panel="repos"] [data-key^="acme/"]')]
-    const picked = all.filter((row) => row.getAttribute("aria-pressed") === "true")
-    return (picked.length ? picked : all).reduce((n, row) => n + Number(row.querySelector("[data-tip*=' today']")!.lastElementChild!.textContent), 0)
-  })
 
 const FILTERS: { name: string; view?: object; rules?: string[]; open: number[]; closed: number }[] = [
   { name: "a picked repo", view: { repos: [OTHER] }, open: [11, 12], closed: 0 },
