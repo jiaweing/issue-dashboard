@@ -26,6 +26,9 @@
   --ring: oklch(0.708 0 0);
   --open: oklch(0.52 0.14 149);
   --closed: oklch(0.53 0.2 293);
+  /* A change for the better or the worse. */
+  --better: var(--open);
+  --worse: oklch(0.53 0.21 27);
   /* Colours of the charts, checked against the card behind them, also for colour blind eyes. */
   --chart-card: oklch(0.985 0 0);
   --chart-open: #008a17;
@@ -57,6 +60,7 @@
   --ring: oklch(0.556 0 0);
   --open: oklch(0.72 0.17 149);
   --closed: oklch(0.72 0.15 293);
+  --worse: var(--destructive);
   --chart-card: var(--card);
   --chart-open: #0aac23;
   --chart-closed: #9887ef;
@@ -100,6 +104,8 @@
   --color-ring: var(--ring);
   --color-open: var(--open);
   --color-closed: var(--closed);
+  --color-better: var(--better);
+  --color-worse: var(--worse);
   --color-chart-card: var(--chart-card);
 
   @keyframes fresh {

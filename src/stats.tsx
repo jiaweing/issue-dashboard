@@ -118,19 +118,19 @@ function Body({ s, minute, choices, set, repos, onRepos, q, target, onIssue }: O
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3 @2xl:grid-cols-3 @5xl:grid-cols-6">
         <Tile name="Closed" value={count(tiles.closed)} tip={compared}>
-          <Before now={tiles.closed} was={was.closed} text={count} share />
+          <Before now={tiles.closed} was={was.closed} text={count} by={share} good="up" />
         </Tile>
         <Tile name="Opened" value={count(tiles.opened)} tip={compared}>
-          <Before now={tiles.opened} was={was.opened} text={count} share />
+          <Before now={tiles.opened} was={was.opened} text={count} by={share} good="down" />
         </Tile>
         <Tile name="Closing rate" value={tiles.rate === null ? "–" : percent(tiles.rate)} tip={`Closed for every 100 opened\n${compared}`}>
-          <Before now={tiles.rate} was={was.rate} text={percent} />
+          <Before now={tiles.rate} was={was.rate} text={percent} by={points} good="up" />
         </Tile>
         <Tile name="Median time to close" value={tiles.median === null ? "–" : length(tiles.median)} tip={`Half of the closed issues took less\n${compared}`}>
-          <Before now={tiles.median} was={was.median} text={length} />
+          <Before now={tiles.median} was={was.median} text={length} by={(now, was) => length(Math.abs(now - was))} good="down" />
         </Tile>
         <Tile name="Open now" value={count(tiles.open)} tip="Compared with the start of the period">
-          <Before now={tiles.open} was={was.open} text={count} share />
+          <Before now={tiles.open} was={was.open} text={count} by={share} good="down" />
         </Tile>
         <Tile name="Stuck" value={count(tiles.stuck)} tip={stuckText}>
           <span>{percent(tiles.open ? tiles.stuck / tiles.open : 0)} of open</span>
@@ -208,15 +208,22 @@ function Tile({ name, value, tip, children }: { name: string; value: string; tip
   )
 }
 
-// More is not always better, so the arrow has no colour.
-function Before({ now, was, text, share }: { now: number | null; was: number | null; text: (n: number) => string; share?: boolean }) {
+const share = (now: number, was: number) => was > 0 && percent(Math.abs(now / was - 1))
+const points = (now: number, was: number) => `${Math.abs(Math.round(now * 100) - Math.round(was * 100))} pts`
+const toneOf = (better: boolean) => (better ? "text-better" : "text-worse")
+
+// More is not always better: `good` is the way that gets the green.
+type BeforeProps = { now: number | null; was: number | null; text: (n: number) => string; by: (now: number, was: number) => string | false; good: "up" | "down" }
+function Before({ now, was, text, by, good }: BeforeProps) {
   if (was === null || now === null) return <span>{was === null ? "Nothing before" : `from ${text(was)}`}</span>
   const same = text(now) === text(was)
-  const Icon = same ? ArrowRightIcon : now > was ? ArrowUpIcon : ArrowDownIcon
+  const up = now > was
+  const better = up === (good === "up")
+  const Icon = same ? ArrowRightIcon : up ? ArrowUpIcon : ArrowDownIcon
   return (
     <>
-      <Icon aria-label={same ? "Same" : now > was ? "Up" : "Down"} className="size-3 shrink-0 text-foreground" />
-      {share && was > 0 && !same && <span className="text-foreground">{percent(Math.abs(now / was - 1))}</span>}
+      <Icon aria-label={same ? "Same" : `${better ? "Better" : "Worse"}, ${up ? "up" : "down"}`} className={cn("size-3 shrink-0", !same && toneOf(better))} />
+      {!same && <span className={cn("shrink-0 font-medium", toneOf(better))}>{by(now, was)}</span>}
       <span className="truncate">from {text(was)}</span>
     </>
   )
@@ -365,6 +372,7 @@ function Groups({ s, choices, set, repos, onRepos, q, compared, stuckText }: Gro
               {all.slice(0, shown).map((g) => {
                 const on = picked.includes(g.key)
                 const next = toggled(picked, g.key)
+                const change = Math.round((g.change ?? 0) * 100)
                 return (
                   <tr key={g.key} className="group/row h-9 cursor-pointer hover:bg-muted max-md:h-11" onClick={() => (by === "repo" ? onRepos(next) : set({ labels: next }))}>
                     <td className={cn("max-w-44 rounded-l-md px-2 group-hover/row:bg-muted @2xl:max-w-64", sticky)}>
@@ -374,7 +382,7 @@ function Groups({ s, choices, set, repos, onRepos, q, compared, stuckText }: Gro
                       </button>
                     </td>
                     <td className={cell}>{count(g.closed)}</td>
-                    <td className={cn(cell, "text-muted-foreground")}>{g.change === null ? "–" : `${g.change > 0 ? "+" : g.change < 0 ? "−" : ""}${percent(Math.abs(g.change))}`}</td>
+                    <td className={cn(cell, change ? toneOf(change > 0) : "text-muted-foreground")}>{g.change === null ? "–" : `${change > 0 ? "+" : change < 0 ? "−" : ""}${Math.abs(change)}%`}</td>
                     <td className={cell}>{count(g.opened)}</td>
                     <td className={cell}>{g.rate === null ? "–" : percent(g.rate)}</td>
                     <td className={cell}>{g.median === null ? "–" : length(g.median)}</td>
