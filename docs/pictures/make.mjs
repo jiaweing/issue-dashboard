@@ -71,8 +71,8 @@ async function panels(theme) {
   await Promise.all(
     [
       ["repos", "green", { repos: [1, 4] }],
-      ["updates", "amber", { updates: [0, 2] }],
-      ["closed", "purple", { closed: [1, 2] }],
+      ["updates", "amber", { updates: [0] }],
+      ["closed", "purple", { closed: [1] }],
     ].map(async ([panel, tint, rows]) => {
       const page = await open({
         width: 1280,
@@ -98,40 +98,40 @@ async function panels(theme) {
 }
 
 const LOOKS = {
-  light: { field: "#56cf6c", rings: ["#8fe69d", "#7cdf8c", "#69d77c"], mark: "#0c2113", ink: "#0c2113", line: "#12401f", shade: "0 18px 50px rgb(8 60 24 / .28)" },
-  dark: { field: "#0b0e0c", rings: ["#1c5a2a", "#153f1f", "#102817"], mark: "#3fb950", ink: "#f4f7f4", line: "#9db3a2", shade: "0 18px 60px rgb(0 0 0 / .6)" },
+  light: { field: "#56cf6c", rings: ["#8fe69d", "#7cdf8c", "#69d77c"], mark: "#0c2113", ink: "#0c2113", line: "#12401f", shade: "0 6px 22px rgb(8 60 24 / .16)" },
+  dark: { field: "#0b0e0c", rings: ["#1c5a2a", "#153f1f", "#102817"], mark: "#3fb950", ink: "#f4f7f4", line: "#9db3a2", shade: "0 6px 24px rgb(0 0 0 / .4)" },
 }
 
 const escaped = (text) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
 function banner(look, shot, height) {
   // The mark of the app is an open issue: a ring and a dot. Its waves are an update that arrives.
-  const [x, y] = [806, 150]
-  const waves = look.rings.map((color, i) => [color, 212 + i * 128]).reverse()
+  const [x, y] = [704, 146]
+  const waves = look.rings.map((color, i) => [color, 190 + i * 136]).reverse()
   const panel = (name, left, top) => `<img class="panel" src="${shot[name]}" style="left:${left}px;top:${top}px">`
   return `<!doctype html><meta charset="utf-8"><style>
     * { margin: 0; box-sizing: border-box }
     body { width: 1280px; height: ${height}px; overflow: hidden; position: relative; background: ${look.field}; font-family: system-ui, "Segoe UI", sans-serif; color: ${look.ink} }
     svg, h1, p, .panel { position: absolute }
-    h1 { left: 56px; top: 40px; width: 560px; font-weight: 900; line-height: .92; letter-spacing: -.045em; transform-origin: 0 0 }
+    h1 { left: 56px; top: 40px; width: 560px; font-weight: 900; line-height: .92; letter-spacing: -.03em; transform-origin: 0 0 }
     h1 span { display: block; width: max-content }
     p { left: 62px; width: 440px; font-size: 27px; line-height: 1.22; font-weight: 600; letter-spacing: -.015em; color: ${look.line}; text-wrap: balance }
-    .panel { width: 400px; border-radius: 19px; box-shadow: ${look.shade} }
+    .panel { width: 376px; border-radius: 18px; box-shadow: ${look.shade} }
   </style>
   <svg width="1280" height="${height}">
     ${waves.map(([color, r]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${color}"/>`).join("")}
-    <circle cx="${x}" cy="${y}" r="92" fill="none" stroke="${look.mark}" stroke-width="34"/>
-    <circle cx="${x}" cy="${y}" r="29" fill="${look.mark}"/>
+    <circle cx="${x}" cy="${y}" r="82" fill="none" stroke="${look.mark}" stroke-width="31"/>
+    <circle cx="${x}" cy="${y}" r="26" fill="${look.mark}"/>
   </svg>
   <h1>${NAME.split(" ").map((word) => `<span>${escaped(word)}</span>`).join("")}</h1>
   <p>${escaped(LINE)}</p>
-  ${panel("repos", 56, 424)}${panel("updates", 480, 318)}${panel("closed", 904, 76)}
+  ${panel("repos", 56, 418)}${panel("updates", 452, 296)}${panel("closed", 848, 56)}
   <script>
     // Any name fits: the widest word fills the column, as long as two lines leave room for the text below.
     const h1 = document.querySelector("h1")
     const widest = () => Math.max(...[...h1.children].map((line) => line.getBoundingClientRect().width))
     h1.style.fontSize = "100px"
-    h1.style.fontSize = Math.min(100 * 540 / widest(), 236 / (h1.children.length * .92)) + "px"
+    h1.style.fontSize = Math.min(100 * 500 / widest(), 236 / (h1.children.length * .92)) + "px"
     document.querySelector("p").style.top = h1.getBoundingClientRect().bottom + 26 + "px"
   </script>`
 }
@@ -156,17 +156,18 @@ async function banners(theme) {
 // ---- The screenshots ----
 
 const ISSUE = process.env.ISSUE || "/jiaweing/ground/7"
-const lateRows = () => ({ repos: [1], updates: [0, 1, 3], closed: [0, 2] })
+const calm = { "issues-panel-views": { updates: { repos: SHOWN }, closed: { repos: SHOWN } } }
+const late = ({ updates, closed }) => ({ repos: [1, 6], updates: rowsOf(updates, SHOWN, [0, 2]), closed: rowsOf(closed, SHOWN, [1]) })
 
 async function screens(theme) {
   const wide = { width: 1440, height: 900, scale: 1.5, theme }
   const phone = { width: 390, height: 844, scale: 2, theme }
   const shots = {
-    desktop: { ...wide, late: lateRows },
-    issue: { ...wide, path: ISSUE },
+    desktop: { ...wide, storage: calm, late },
+    issue: { ...wide, storage: calm, path: ISSUE },
     stats: { ...wide, path: "/stats" },
-    "phone-list": { ...phone, path: "/updates", late: lateRows },
-    "phone-issue": { ...phone, path: ISSUE },
+    "phone-list": { ...phone, path: "/updates", storage: calm, late },
+    "phone-issue": { ...phone, storage: calm, path: ISSUE },
     "phone-stats": { ...phone, path: "/stats" },
   }
   await Promise.all(
