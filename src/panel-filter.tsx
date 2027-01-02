@@ -3,7 +3,7 @@ import { useMemo, useState } from "react"
 import { Picker } from "@/board"
 import { Button } from "@/components/ui/button"
 import { ownerOf, short } from "@/lib/issues"
-import { type Fact, factOfLabel, labelsLeftOut, leftOut, peopleOf, type Rule } from "@/lib/rules"
+import { type Fact, factOfLabel, labelsLeftOut, leftOut, peopleOf, type Rule, rulesIn } from "@/lib/rules"
 import { labelsIn } from "@/lib/stats"
 import { filtersOf, ISSUE_SORTS, type IssueSort, type Lists, type PanelView, PLAIN, repoOf, SORTS, STATES, titleOf } from "@/lib/view"
 import { More, Pick, Pop } from "@/parts"
@@ -24,6 +24,8 @@ type Props = {
   onChange: (change: Partial<PanelView>) => void
   // Leaves something out of this panel, or takes it back in.
   onOut: (fact: Fact) => void
+  // Opens the rules of this panel.
+  onRules: () => void
 }
 
 // Filters without the order.
@@ -66,6 +68,17 @@ export function PanelFilter(props: Props) {
         }
       >
         <Choices {...props} page={page} onPage={setPage} />
+        {!page && (
+          <More
+            text="Rules"
+            onClick={() => {
+              setOpen(false)
+              props.onRules()
+            }}
+          >
+            {rulesIn(props.rules, panel).length || "None"}
+          </More>
+        )}
       </Pop>
     </div>
   )

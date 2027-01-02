@@ -1,4 +1,4 @@
-import { ChartColumnIcon, CircleCheckIcon, Columns3Icon, CopyIcon, LinkIcon, ListFilterIcon, LoaderCircleIcon, PlusIcon, SearchIcon, SlidersHorizontalIcon, TagIcon, UserPlusIcon, XIcon } from "lucide-react"
+import { ChartColumnIcon, CircleCheckIcon, Columns3Icon, CopyIcon, EyeOffIcon, LinkIcon, ListFilterIcon, LoaderCircleIcon, PlusIcon, SearchIcon, SlidersHorizontalIcon, TagIcon, UserPlusIcon, XIcon } from "lucide-react"
 import { lazy, type PointerEvent, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { Skeleton, SkeletonBox } from "skullet/react"
 import { Change, IssueItem, IssueMenu, keysIn, LIST_LOOK, linesOf, linksOf, Picker, RepoMenu, RepoRow, Rows, toggled, usePicks } from "@/board"
@@ -24,18 +24,19 @@ import { isCovered, isOutside, startMarquee } from "@/lib/marquee"
 import { usePager } from "@/lib/pager"
 import { freshKey, HISTORY_MS, useHistory, useIssues } from "@/lib/source"
 import { changeRules, rulesOf, useRules } from "@/lib/rule-store"
-import { factOfLabel, isBeyondStats, labelsLeftOut, leftOut, needsIssues, renameIn, type Rule, rulesIn, siftRows, toggleOut, WHOLE } from "@/lib/rules"
+import { factOfLabel, isBeyondStats, labelsLeftOut, leftOut, needsIssues, readHash, renameIn, type Rule, rulesIn, siftRows, toggleOut, WHOLE } from "@/lib/rules"
 import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices, withRest } from "@/lib/stats"
 import { usePull } from "@/lib/touch"
 import { cn } from "@/lib/utils"
 import { BOARD, type Board, DEFAULTS, isDeep, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, MOD, nameOf, type PanelView, PLAIN, repoOf, savePanelViews, useMedia, usePhone, useWide, type View } from "@/lib/view"
 import { PanelFilter, UNFILTERED } from "@/panel-filter"
 import { Panels, toTop } from "@/panels"
-import { AccountMenu, BoardForm, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
+import { AccountMenu, BoardForm, More, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
 import { Peek } from "@/peek"
 import { Pictures } from "@/pictures"
 import { HiddenCount, RuleChips } from "@/rule-bar"
 import { choicesOfIssues, choicesOfRepos, RuleMenu } from "@/rule-menu"
+import { draftOf, type Opening, RuleWindow } from "@/rule-window"
 import { ChartsOrTables, Labels, LabelsButton, Periods, StatsOptions } from "@/stats-filters"
 import { Owners, Tips } from "@/tip"
 import { NoteText } from "@/writing"
@@ -98,6 +99,15 @@ const sample: State = {
   closed: Array.from({ length: 12 }, (_, i) => sampleIssue(i)),
 }
 
+// A rule that came with the link. It leaves the address at once, and it only opens in the window.
+function takeShared(): Opening | null {
+  const shared = readHash(location.hash)
+  if (!shared) return null
+  history.replaceState(history.state, "", location.pathname + location.search)
+  return { place: WHOLE, rule: draftOf(WHOLE, shared), isShared: true }
+}
+const sharedAtStart = takeShared()
+
 // What floats over the list on phones and tablets.
 const FLOAT = "pointer-events-auto bg-popover/90 shadow-lg ring-1 ring-foreground/5 backdrop-blur-md"
 const CHIP = cn(FLOAT, "h-11 max-w-full min-w-0 rounded-full font-normal hover:bg-popover")
@@ -126,6 +136,8 @@ export default function App() {
   const rules = useRules(board)
   // The panel that shows what its rules hide.
   const [peeked, setPeeked] = useState("")
+  const [opening, setOpening] = useState(sharedAtStart)
+  const [filtering, setFiltering] = useState(false)
   const closing = useRef(false)
   const isPhone = usePhone()
   const wide = useWide()
@@ -160,6 +172,11 @@ export default function App() {
     }
     addEventListener("popstate", back)
     return () => removeEventListener("popstate", back)
+  }, [])
+  useEffect(() => {
+    const onHash = () => setOpening((now) => takeShared() ?? now)
+    addEventListener("hashchange", onHash)
+    return () => removeEventListener("hashchange", onHash)
   }, [])
   useEffect(countPage, [board, page, target?.repo, target?.number])
   // On the board of a name, the visitor's own login or token decides what may be changed.
@@ -457,7 +474,7 @@ export default function App() {
     return (
       <div className="flex flex-wrap items-center gap-1 px-1 pb-1 empty:hidden max-md:gap-2 max-md:px-2 max-md:pb-2">
         {[...(wide ? [] : [WHOLE]), ...(panel === WHOLE ? [] : [panel])].map((place) => (
-          <RuleChips key={place} rules={rules} place={place} onRules={editRules} onEdit={() => {}} className="h-7 text-xs" />
+          <RuleChips key={place} rules={rules} place={place} onRules={editRules} onEdit={(rule) => setOpening({ place, rule })} className="h-7 text-xs" />
         ))}
         {found && panel !== WHOLE && <HiddenCount hidden={found.hidden(panel)} on={peeked === panel} onPeek={(on) => setPeeked(on ? panel : "")} />}
       </div>
@@ -502,7 +519,7 @@ export default function App() {
   )
   const foundIn = (data: State) => (data === state && lists ? lists : listsOf(data, DEFAULTS, {}))
   const countOf = (panel: string, found: Lists) => (panel === "repos" ? found.repos : found.issues(panel)).length
-  const tools = (panel: string, found: Lists) => <PanelFilter panel={panel} view={views[panel] ?? PLAIN} lists={found} names={names} rules={rules} onChange={(change) => setPanel(panel, change)} onOut={(fact) => editRules((all) => toggleOut(all, panel, fact))} />
+  const tools = (panel: string, found: Lists) => <PanelFilter panel={panel} view={views[panel] ?? PLAIN} lists={found} names={names} rules={rules} onChange={(change) => setPanel(panel, change)} onOut={(fact) => editRules((all) => toggleOut(all, panel, fact))} onRules={() => setOpening({ place: panel })} />
   // The form takes the place of the lists until there is something to show.
   const start = !state && (!hasFeed ? !board : !!error && !!board)
 
@@ -643,8 +660,12 @@ export default function App() {
                       switches
                     )}
                   </Pop>
+                  <Button variant="ghost" className="font-normal" onClick={() => setOpening({ place: WHOLE })}>
+                    <EyeOffIcon />
+                    Rules
+                  </Button>
                   {searched}
-                  <RuleChips rules={rules} place={WHOLE} onRules={editRules} onEdit={() => {}} className="h-9" />
+                  <RuleChips rules={rules} place={WHOLE} onRules={editRules} onEdit={(rule) => setOpening({ place: WHOLE, rule })} className="h-9" />
                   {(filters > 0 || view.q) && (
                     <Button variant="ghost" className="text-muted-foreground" onClick={resetFilters}>
                       Reset
@@ -709,6 +730,8 @@ export default function App() {
                     </Tabs>
                     <Pop
                       title={onStats ? "Filter the stats" : "Filter and view"}
+                      open={filtering}
+                      onOpenChange={setFiltering}
                       className="w-88"
                       action={
                         <Button variant="ghost" className="h-11" disabled={!filters} onClick={resetFilters}>
@@ -738,6 +761,15 @@ export default function App() {
                           <Pick title="Updates" options={KINDS} value={view.kind} onPick={(kind) => set({ kind })} />
                         </>
                       )}
+                      <More
+                        text="Rules"
+                        onClick={() => {
+                          setFiltering(false)
+                          setOpening({ place: WHOLE })
+                        }}
+                      >
+                        {rulesIn(rules, WHOLE).length || "None"}
+                      </More>
                       <div>
                         <p className="text-xs font-medium text-muted-foreground">Repos</p>
                         <Picker names={names} picked={repos} onChange={pickRepos} out={leftOut(rules, WHOLE, "repo")} onOut={leaveRepo} className="-mx-3 w-[calc(100%+1.5rem)]" />
@@ -891,6 +923,7 @@ export default function App() {
             onLabel={(issue, label, to) => renameLabel(issue.repo, label, to, everyIssue.has(keyOf(issue)) ? [...everyIssue.values()] : [issue, ...everyIssue.values()], (old, now) => carryLabel(issue.repo, old, now))}
             onClose={closeIssue}
           />
+          <RuleWindow at={opening} onAt={setOpening} rules={rules} onRules={editRules} layout={layout} repos={state?.repos ?? []} issues={[...everyIssue.values()]} path={pathFor(board, "repos")} />
           <ChangeWindow listed={[...everyIssue.values()]} onOpen={(to) => openIssue(to)} />
           <Tips />
         </div>
