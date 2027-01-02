@@ -17,6 +17,7 @@ test.beforeEach(async ({ page, baseURL }) => {
 
 type Place = { rows: Locator; scrolled: () => Promise<number>; picked: () => Promise<number> }
 
+// Rows of the loading picture have other keys.
 // Where rows can be picked by dragging, and how each place scrolls.
 const numberIn = async (of: Locator) => ((await of.count()) ? Number.parseInt(await of.first().innerText()) : 0)
 const pickedIssues = (page: Page) => () => numberIn(page.getByRole("status").filter({ hasText: "selected" }))
@@ -24,13 +25,13 @@ const places: Record<string, (page: Page) => Promise<Place>> = {
   "a panel": async (page) => {
     await page.setViewportSize({ width: 1440, height: 800 })
     await page.goto("/")
-    const rows = page.locator("[data-panel=updates] [data-key]")
+    const rows = page.locator("[data-panel=updates] [data-key^=acme]")
     return { rows, scrolled: () => boxOf(page).evaluate((el) => el.scrollTop), picked: pickedIssues(page) }
   },
   "the page on a tablet": async (page) => {
     await page.setViewportSize({ width: 900, height: 800 })
     await page.goto("/updates")
-    return { rows: page.locator("[data-panel=updates] [data-key]"), scrolled: () => page.evaluate(() => scrollY), picked: pickedIssues(page) }
+    return { rows: page.locator("[data-panel=updates] [data-key^=acme]"), scrolled: () => page.evaluate(() => scrollY), picked: pickedIssues(page) }
   },
   "a checkbox list": async (page) => {
     await page.setViewportSize({ width: 1440, height: 800 })
