@@ -281,6 +281,8 @@ test("on a phone", async ({ page, baseURL }) => {
   await expect(box).toBeFocused()
   await page.keyboard.type("ask @")
   const people = page.getByRole("dialog", { name: "Mention a person" })
+  // The name is beside the picture.
+  await expect(people.getByText("another", { exact: true })).toHaveCSS("text-align", "left")
   await people.getByRole("button", { name: "another" }).click()
   await expect(people).toHaveCount(0)
   await expect(box).toBeFocused()

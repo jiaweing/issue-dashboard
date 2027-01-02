@@ -119,7 +119,7 @@ export function useRows(kind: Kind | null, query: string, { repo, people }: Plac
 export const RowText = ({ row }: { row: Row }) => (
   <>
     {row.picture}
-    <span className="min-w-0 flex-1 truncate">{row.text}</span>
+    <span className="min-w-0 flex-1 truncate text-left">{row.text}</span>
     {(row.note || row.keys) && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{row.note ?? row.keys}</span>}
   </>
 )
