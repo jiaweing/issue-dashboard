@@ -1,5 +1,6 @@
 export type Tag = { name: string; color: string }
-export type Repo = { name: string; url: string; isPrivate: boolean; open: number; updatedAt: string; opened: number; closed: number }
+// `picture` is the one of the organization or account.
+export type Repo = { name: string; url: string; picture?: string; isPrivate: boolean; open: number; updatedAt: string; opened: number; closed: number }
 export type Issue = {
   repo: string
   number: number

@@ -136,11 +136,11 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
         do {
           const { repositoryOwner } = await ask("/graphql", {
             query: `query($login: String!, $after: String) { repositoryOwner(login: $login) { repositories(first: 100, after: $after, isArchived: false, ownerAffiliations: [OWNER]) {
-              pageInfo { hasNextPage endCursor } nodes { nameWithOwner url isPrivate hasIssuesEnabled issues(states: OPEN) { totalCount } } } } }`,
+              pageInfo { hasNextPage endCursor } nodes { nameWithOwner url isPrivate owner { avatarUrl } hasIssuesEnabled issues(states: OPEN) { totalCount } } } } }`,
             variables: { login, after },
           })
           const page = repositoryOwner?.repositories
-          for (const r of page?.nodes ?? []) if (r?.hasIssuesEnabled) found.push({ name: r.nameWithOwner, url: r.url, isPrivate: r.isPrivate, open: r.issues.totalCount })
+          for (const r of page?.nodes ?? []) if (r?.hasIssuesEnabled) found.push({ name: r.nameWithOwner, url: r.url, picture: pathIn(r.owner.avatarUrl), isPrivate: r.isPrivate, open: r.issues.totalCount })
           after = page?.pageInfo.hasNextPage ? page.pageInfo.endCursor : null
         } while (after)
       }
@@ -149,7 +149,7 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
       const readNames = names.map(async (name) => {
         for (let page = 1; page <= 2; page++) {
           const list = await ask(`/users/${name}/repos?per_page=100&sort=updated&page=${page}`)
-          for (const r of list) if (r.has_issues && !r.archived) found.push({ name: r.full_name, url: r.html_url, isPrivate: r.private, open: r.open_issues_count })
+          for (const r of list) if (r.has_issues && !r.archived) found.push({ name: r.full_name, url: r.html_url, picture: pathIn(r.owner.avatar_url), isPrivate: r.private, open: r.open_issues_count })
           if (list.length < 100) break
         }
       })

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { createContext, useContext, useEffect, useState } from "react"
 import { Kbd } from "@/components/ui/kbd"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { type Issue, ownerOf } from "@/lib/issues"
@@ -85,10 +85,13 @@ export function Avatar({ login, path, size = 20, className }: { login: string | 
   return <img src={`https://avatars.githubusercontent.com/${path}?s=${Math.max(64, size * 2)}`} alt={login} crossOrigin="anonymous" loading="lazy" decoding="async" className={look} style={{ width: size, height: size }} />
 }
 
-// The organization or account that a repo belongs to. GitHub finds its picture by the name.
+// The organizations and accounts of the repos on this board, with the address of their pictures.
+export const Owners = createContext<ReadonlyMap<string, string>>(new Map())
+
+// The organization or account that a repo belongs to. By the name alone GitHub finds only some of the pictures.
 export function Owner({ repo, size, className }: { repo: string; size?: number; className?: string }) {
   const name = ownerOf(repo)
-  return <Avatar login={name} path={name} size={size} className={className} />
+  return <Avatar login={name} path={useContext(Owners).get(name) ?? name} size={size} className={className} />
 }
 
 // Where the issue belongs, with its state on the corner of the picture.

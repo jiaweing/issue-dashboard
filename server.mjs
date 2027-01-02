@@ -255,7 +255,8 @@ function toItem(repo, n) {
 const tags = (labels) => (labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color }));
 const logins = (people) => (people?.nodes ?? []).map((p) => p.login);
 // The picture's address without the part that is the same for everybody.
-const who = (author) => ({ by: author?.login ?? 'ghost', avatar: /^https:\/\/avatars\.githubusercontent\.com\/([\w/]+)/.exec(author?.avatarUrl)?.[1] ?? '' });
+const pathIn = (url) => /^https:\/\/avatars\.githubusercontent\.com\/([\w/]+)/.exec(url)?.[1] ?? '';
+const who = (author) => ({ by: author?.login ?? 'ghost', avatar: pathIn(author?.avatarUrl) });
 
 // Labels and the newest comment. Only for issues that are new or changed, so it costs almost nothing.
 async function readExtras(issues) {
@@ -327,7 +328,7 @@ async function poll() {
   try {
     const data = await gql(
       `query($ids: [ID!]!) {
-        nodes(ids: $ids) { ... on Repository { id nameWithOwner url isPrivate all: issues { totalCount }
+        nodes(ids: $ids) { ... on Repository { id nameWithOwner url isPrivate owner { avatarUrl } all: issues { totalCount }
           open: issues(states: OPEN) { totalCount }
           recent: issues(first: 30, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...I } }
           closed: issues(first: 30, states: CLOSED, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...I } } } } }
@@ -342,7 +343,7 @@ async function poll() {
     const items = (key) => list.flatMap((r) => r[key].nodes.filter(Boolean).map((n) => toItem(r.nameWithOwner, n)));
     state = {
       repos: list
-        .map((r) => ({ name: r.nameWithOwner, url: r.url, isPrivate: r.isPrivate, open: r.open.totalCount, updatedAt: r.recent.nodes[0]?.updatedAt || '', ...(today[r.nameWithOwner] || { opened: 0, closed: 0 }) }))
+        .map((r) => ({ name: r.nameWithOwner, url: r.url, picture: pathIn(r.owner.avatarUrl), isPrivate: r.isPrivate, open: r.open.totalCount, updatedAt: r.recent.nodes[0]?.updatedAt || '', ...(today[r.nameWithOwner] || { opened: 0, closed: 0 }) }))
         .sort((a, b) => b.open - a.open || a.name.localeCompare(b.name)),
       updates: items('recent').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       closed: items('closed').sort((a, b) => b.closedAt.localeCompare(a.closedAt)),
