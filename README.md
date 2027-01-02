@@ -18,6 +18,7 @@ Every open issue, update and close across all your GitHub repos on one live page
 - Read an issue with its comments and pictures without leaving the page. Each one has its own address.
 - The latest comment shows under each issue, and in full when you point at it.
 - Click repos to filter, or drag over several. Ctrl and Shift work too, and a click on empty space clears. Open any repo as its own panel.
+- Close, reopen, label, assign and rename issues, one or many at once, with an undo after closing. Write comments, open new issues and run failed GitHub Actions again.
 - Move, resize and close panels. List, cards, grid or compact.
 - Stats of every issue: opened and closed, closing rate against the period before, what is stuck, how old it is and how long closing takes. Filter by repo, label and period, sort every column, see charts or tables.
 - Light, dark and full black.
@@ -35,6 +36,15 @@ Every open issue, update and close across all your GitHub repos on one live page
 Add a [read-only token](https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=read&pull_requests=read&metadata=read) in the settings under Accounts. It stays in your browser and goes only to GitHub.
 
 Without a token GitHub allows 10 searches a minute for each visitor, so the page looks every 30 seconds. With one it looks every 10.
+
+## Change issues
+
+The buttons show up only where you may write:
+
+- **On the page of any name**, with your own [token](https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=write&actions=write&pull_requests=read&metadata=read). Give it "Issues: Read and write", and "Actions: Read and write" to run failed workflows again. Your browser sends the changes straight to GitHub.
+- **On your own board**, on each device that opened the private link (see below). The device sends the change to your computer, which makes it with the GitHub login that never leaves it. Visitors see no buttons, and the server turns their requests down.
+
+Changes to many issues go on when you close the page on your own board, and after the next visit on the page of a name. Nothing is done twice.
 
 ## Host it yourself
 
@@ -79,7 +89,7 @@ A Cloudflare Worker shows what your computer sends it. Your GitHub login stays o
    bunx wrangler secret put VIEW_KEY
    ```
 3. Put the address and both keys in `.env` and run `bun run start`.
-4. Open `https://your-address/#key=VIEW_KEY` once on each of your devices to see private repos there.
+4. Open `https://your-address/#key=VIEW_KEY` once on each of your devices to see private repos and change issues there.
 
 ## Built with
 

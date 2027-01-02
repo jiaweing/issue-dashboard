@@ -1,12 +1,15 @@
 // Keeps the newest numbers that the PC sends, and serves them to the page.
 // Visitors see public repos. A device that opened the private link once sees all of them.
 // One issue with its comments is asked from the PC over a socket that the PC keeps open.
+// Changes on GitHub go the same way, and only from a device that sees all repos.
 import { DurableObject } from "cloudflare:workers"
+import { check } from "../actions.mjs"
 
 const WATCH_MS = 45_000
 const KEEP_MS = 60_000
 const ANSWER_MS = 20_000
 const PUBLIC_PER_MINUTE = 40
+const MAX_BODY = 900_000
 
 export class Board extends DurableObject {
   constructor(ctx, env) {
@@ -101,6 +104,14 @@ export class Board extends DurableObject {
     return result
   }
 
+  // The caller already checked who asks, and for what.
+  async act(body) {
+    const answer = await this.ask({ do: body })
+    // The next look at a changed issue must not get the old one.
+    for (const t of body.tasks ?? []) for (const key of this.kept.keys()) if (key.startsWith(`${t.repo} ${t.number} `)) this.kept.delete(key)
+    return answer
+  }
+
   ask(question) {
     const pc = this.ctx.getWebSockets().filter((s) => s.readyState === WebSocket.OPEN).at(-1)
     if (!pc) return Promise.resolve({ status: 503 })
@@ -161,6 +172,21 @@ export default {
       }
       const answer = await board.issue(await seesAll(), repo, Number(number), before, at)
       return answer.status === 200 ? json(answer.body) : json({ ok: false }, { status: answer.status })
+    }
+    if (url.pathname === "/api/do" && req.method === "POST") {
+      if (!(await seesAll()) || req.headers.get("origin") !== url.origin) return json({ ok: false }, { status: 403 })
+      if (!/^application\/json\b/.test(req.headers.get("content-type") ?? "")) return json({ ok: false }, { status: 415 })
+      const text = await req.text()
+      if (text.length > MAX_BODY) return json({ ok: false }, { status: 413 })
+      let wanted = null
+      try {
+        wanted = check(JSON.parse(text))
+      } catch {
+        // Not JSON.
+      }
+      if (!wanted) return json({ ok: false }, { status: 400 })
+      const { status, body } = await board.act(wanted.job ?? wanted)
+      return json(body ?? { ok: false }, { status })
     }
     if (url.pathname === "/api/unlock" && req.method === "POST") {
       const { key } = await req.json().catch(() => ({}))

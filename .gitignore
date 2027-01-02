@@ -4,4 +4,5 @@ dist
 *.log
 repos.json
 history.json
+jobs.json*
 .env

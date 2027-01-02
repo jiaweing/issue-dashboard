@@ -1,8 +1,9 @@
-import { ArrowDownWideNarrowIcon, BookMarkedIcon, ChartColumnIcon, Columns3Icon, FilterIcon, FilterXIcon, HashIcon, ListFilterIcon, MessageSquareIcon, PaintBucketIcon, RotateCcwIcon, SearchIcon, SunMoonIcon, UsersIcon } from "lucide-react"
+import { ArrowDownWideNarrowIcon, BookMarkedIcon, ChartColumnIcon, CircleCheckIcon, CircleDotIcon, Columns3Icon, FilterIcon, FilterXIcon, HashIcon, ListFilterIcon, MessageSquareIcon, PaintBucketIcon, PlayIcon, PlusIcon, RotateCcwIcon, SearchIcon, SunMoonIcon, TagIcon, UserPlusIcon, UsersIcon } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Drawer, DrawerContent, DrawerTitle, useDrawerScroll } from "@/components/ui/drawer"
+import { openWindow, reopenIssues, useActions } from "@/lib/actions"
 import { type Issue, keyOf, short, type State, type Target } from "@/lib/issues"
 import { setSettings, THEMES, useSettings } from "@/lib/settings"
 import { KINDS, LAYOUT_ICONS, LAYOUTS, LISTS, SORTS, usePhone, useWide, type View } from "@/lib/view"
@@ -26,6 +27,9 @@ type Props = {
   // The page that is not on screen, if there is one.
   other: "Lists" | "Stats" | null
   onOther: () => void
+  // The selected issues, or else the open one.
+  about: Issue[]
+  onNew: () => void
 }
 type Action = { id: string; text: string; icon: ReactNode; on?: boolean; run: () => void }
 
@@ -49,7 +53,7 @@ export function CommandMenu({ open, onOpenChange, ...rest }: Props) {
   )
 }
 
-function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels, onResetFilters, onBoards, onClearFresh, other, onOther, close }: Omit<Props, "open" | "onOpenChange"> & { close: () => void }) {
+function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels, onResetFilters, onBoards, onClearFresh, other, onOther, about, onNew, close }: Omit<Props, "open" | "onOpenChange"> & { close: () => void }) {
   const wide = useWide()
   const settings = useSettings()
   const scroll = useDrawerScroll()
@@ -60,7 +64,21 @@ function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels
     return words.every((w) => text.includes(w))
   }
 
+  const { repos: writable } = useActions()
+  const canChange = about.length > 0 && about.every((i) => writable.has(i.repo))
+  const which = about.length === 1 ? `#${about[0].number}` : `${about.length} issues`
+  const isOpen = about.some((i) => i.state === "OPEN")
   const actions: Action[] = [
+    ...(canChange
+      ? [
+          isOpen
+            ? { id: "close", text: `Close ${which}`, icon: <CircleCheckIcon />, run: () => openWindow({ what: "close", issues: about }) }
+            : { id: "reopen", text: `Reopen ${which}`, icon: <CircleDotIcon />, run: () => void reopenIssues(about) },
+          { id: "labels", text: `Labels of ${which}`, icon: <TagIcon />, run: () => openWindow({ what: "labels", issues: about }) },
+          { id: "people", text: `Assign ${which}`, icon: <UserPlusIcon />, run: () => openWindow({ what: "people", issues: about }) },
+        ]
+      : []),
+    ...(writable.size ? [{ id: "new", text: "New issue", icon: <PlusIcon />, run: onNew }] : []),
     ...(other ? [{ id: "other", text: `Go to ${other.toLowerCase()}`, icon: other === "Stats" ? <ChartColumnIcon /> : <Columns3Icon />, run: onOther }] : []),
     ...(Object.keys(LAYOUTS) as View["layout"][]).map((id) => {
       const Icon = LAYOUT_ICONS[id]
@@ -82,6 +100,12 @@ function Body({ data, view, panels, set, onIssue, onRepo, onPanel, onResetPanels
     ...(Object.keys(KINDS) as View["kind"][]).map((id) => ({ id: `kind ${id}`, text: KINDS[id], icon: <FilterIcon />, on: view.kind === id, run: () => set({ kind: id }) })),
     ...(Object.keys(THEMES) as (keyof typeof THEMES)[]).map((id) => ({ id: `theme ${id}`, text: `Theme: ${THEMES[id]}`, icon: <SunMoonIcon />, on: settings.theme === id, run: () => setSettings({ theme: id }) })),
   ]
+
+  // One for every repo would fill the list, so they show up for the filtered repos and for what is typed.
+  for (const name of writable.keys()) {
+    const text = `Actions of ${short(name)}`
+    if (words.length ? has(text) : view.repos.includes(name)) actions.push({ id: `runs ${name}`, text, icon: <PlayIcon />, run: () => openWindow({ what: "runs", repo: name }) })
+  }
 
   const seen = new Set<string>()
   const issues = words.length

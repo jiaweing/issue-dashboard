@@ -1,14 +1,15 @@
 // Runs on your PC. Reads GitHub with the signed-in `gh` account or GITHUB_TOKEN and serves the page on localhost.
-// With SITE it also sends the numbers to your Worker, which asks for single issues over a socket.
+// With SITE it also sends the numbers to your Worker, which asks over a socket for single issues and for changes on GitHub.
 // The GitHub login never leaves this PC.
 // No dependencies. Asks GitHub every 15 seconds while a page is open somewhere, else every 5 minutes.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { check, gitHub, work } from './actions.mjs';
 import { openHistory } from './history.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -25,9 +26,15 @@ const WEEK_MS = 7 * 86_400_000;
 const BEAT_MS = 30_000;
 const HISTORY_MS = 60_000;
 const SNIPPET = 240;
+const MINE_MS = 5 * 60_000;
+const ANSWER_MS = 2_000;
+const JOB_MS = 2 * 86_400_000;
+const MAX_BODY = 900_000;
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const run = promisify(execFile);
 const dist = join(here, 'dist');
 const saved = join(here, 'repos.json');
+const jobsFile = join(here, 'jobs.json');
 const log = (...parts) => console.error(new Date().toISOString(), ...parts);
 
 // { push, view }: push lets this PC send numbers, view shows private repos on a device.
@@ -50,7 +57,7 @@ let siteDown = false;
 let lastHistory = 0;
 let busy = false;
 let discovering = false;
-const extras = new Map(); // issue id -> { at, by, avatar, labels, comments, comment }
+const extras = new Map(); // issue id -> { at, by, avatar, labels, people, comments, comment }
 
 async function readToken() {
   if (GITHUB_TOKEN) { token = GITHUB_TOKEN; return; }
@@ -136,6 +143,95 @@ async function countToday(names) {
   lastToday = Date.now();
 }
 
+// The same login, for the address of GitHub that changes things.
+const github = gitHub(async (path, init) => {
+  const go = () => fetch(`https://api.github.com${path}`, {
+    ...init,
+    headers: { ...init.headers, authorization: `Bearer ${token}`, 'user-agent': 'issue-dashboard' },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!token) await readToken();
+  const res = await go();
+  if (res.status !== 401) return res;
+  await readToken();
+  return go();
+});
+
+// The repos that this login may write to. Nothing else can be changed from the page.
+let mine = { at: 0, list: [] };
+async function writable() {
+  if (Date.now() - mine.at > MINE_MS) {
+    const list = await github.ask({ what: 'repos' });
+    mine = { at: Date.now(), list: list.filter((r) => !accounts.length || accounts.includes(r.name.split('/')[0].toLowerCase())) };
+  }
+  return mine.list;
+}
+async function findMine(name) {
+  const repo = (await writable()).find((r) => r.name === name);
+  if (!repo) throw new Error('This account may not write to this repo.');
+  return repo;
+}
+async function change(task) {
+  const repo = await findMine(task.repo);
+  const result = await github.write(task);
+  // The first issue of a repo brings it on the list, so the page can open it.
+  if (task.do === 'create' && !repos.includes(repo.id)) {
+    repos.push(repo.id);
+    await follow();
+  }
+  return result;
+}
+
+// Jobs are on disk before they start. They go on without the page and after a restart, and the same job never runs twice.
+// A finished one keeps only its results, for a page that asks again.
+const jobs = new Map(await readFile(jobsFile, 'utf8').then((text) => JSON.parse(text).map((j) => [j.id, j]), () => []));
+const ending = new Map(); // job id -> promise of its end
+let line = Promise.resolve();
+let saving = Promise.resolve();
+const saveJobs = () => (saving = saving.then(async () => {
+  await writeFile(`${jobsFile}.new`, JSON.stringify([...jobs.values()]));
+  await rename(`${jobsFile}.new`, jobsFile);
+}).catch((e) => log('jobs:', e.message)));
+
+// One after the other, as GitHub asks for.
+function queue(job) {
+  line = line.then(async () => {
+    await saveJobs();
+    await work(job, change, saveJobs);
+    Object.assign(job, { done: true, tasks: [] });
+    await saveJobs();
+    follow();
+  }).catch((e) => log('jobs:', e.message)).finally(() => ending.delete(job.id));
+  ending.set(job.id, line);
+}
+function begin({ id, tasks }) {
+  if (jobs.has(id)) return jobs.get(id);
+  for (const [key, old] of jobs) if (old.done && Date.now() - old.at > JOB_MS) jobs.delete(key);
+  const job = { id, at: Date.now(), tasks, results: [] };
+  jobs.set(id, job);
+  queue(job);
+  return job;
+}
+
+// Answers a question, or starts a job. A long job answers with what is done so far, and the page asks again.
+async function act(body) {
+  const wanted = check(body);
+  if (!wanted) return { status: 400 };
+  try {
+    if (wanted.job) {
+      const job = begin(wanted.job);
+      await Promise.race([ending.get(job.id), sleep(ANSWER_MS)]);
+      return { status: 200, body: JSON.stringify({ results: job.results }) };
+    }
+    const { ask } = wanted;
+    if (ask.repo) await findMine(ask.repo);
+    return { status: 200, body: JSON.stringify(ask.what === 'repos' ? await writable() : await github.ask(ask)) };
+  } catch (e) {
+    log('ask:', e.message);
+    return { status: 422, body: JSON.stringify({ error: e.message }) };
+  }
+}
+
 const near = (a, b) => a && b && Math.abs(Date.parse(a) - Date.parse(b)) < 5_000;
 
 function toItem(repo, n) {
@@ -143,11 +239,12 @@ function toItem(repo, n) {
     n.state === 'CLOSED' && near(n.closedAt, n.updatedAt) ? 'closed'
     : near(n.createdAt, n.updatedAt) ? 'opened'
     : 'updated';
-  const { by = '', avatar = '', labels = [], comments = 0, comment = null } = extras.get(n.id) ?? {};
-  return { repo, number: n.number, title: n.title, url: n.url, state: n.state, what, updatedAt: n.updatedAt, closedAt: n.closedAt, by, avatar, labels, comments, comment };
+  const { by = '', avatar = '', labels = [], people = [], comments = 0, comment = null } = extras.get(n.id) ?? {};
+  return { repo, number: n.number, title: n.title, url: n.url, state: n.state, what, updatedAt: n.updatedAt, closedAt: n.closedAt, by, avatar, labels, people, comments, comment };
 }
 
 const tags = (labels) => (labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color }));
+const logins = (people) => (people?.nodes ?? []).map((p) => p.login);
 // The picture's address without the part that is the same for everybody.
 const who = (author) => ({ by: author?.login ?? 'ghost', avatar: /^https:\/\/avatars\.githubusercontent\.com\/([\w/]+)/.exec(author?.avatarUrl)?.[1] ?? '' });
 
@@ -160,7 +257,7 @@ async function readExtras(issues) {
   const next = async () => {
     for (let part = parts.shift(); part; part = parts.shift()) {
       const { nodes } = await gql(
-        `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Issue { id author { login avatarUrl } labels(first: 10) { nodes { name color } }
+        `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Issue { id author { login avatarUrl } labels(first: 10) { nodes { name color } } assignees(first: 10) { nodes { login } }
           comments(last: 1) { totalCount nodes { author { login avatarUrl } createdAt bodyText } } } } }`,
         { ids: part },
       );
@@ -172,6 +269,7 @@ async function readExtras(issues) {
           at: all.get(n.id),
           ...who(n.author),
           labels: tags(n.labels),
+          people: logins(n.assignees),
           comments: n.comments.totalCount,
           comment: c ? { ...who(c.author), at: c.createdAt, text: text.length > SNIPPET ? `${text.slice(0, SNIPPET)}…` : text } : null,
         });
@@ -191,7 +289,7 @@ async function readIssue({ repo, number, before }) {
   try {
     const { repository } = await gql(
       `query($owner: String!, $name: String!, $number: Int!, $before: String) { repository(owner: $owner, name: $name) { issue(number: $number) {
-        title url state createdAt closedAt bodyHTML author { login avatarUrl } labels(first: 20) { nodes { name color } }
+        title url state createdAt closedAt bodyHTML author { login avatarUrl } labels(first: 20) { nodes { name color } } assignees(first: 10) { nodes { login } }
         comments(last: 30, before: $before) { totalCount pageInfo { hasPreviousPage startCursor }
           nodes { id author { login avatarUrl } createdAt url bodyHTML } } } } }`,
       { owner, name, number: Number(number), before: before || null },
@@ -201,7 +299,7 @@ async function readIssue({ repo, number, before }) {
     return {
       status: 200,
       body: JSON.stringify({
-        title: n.title, url: n.url, state: n.state, ...who(n.author), createdAt: n.createdAt, closedAt: n.closedAt, html: bare(n.bodyHTML), labels: tags(n.labels),
+        title: n.title, url: n.url, state: n.state, ...who(n.author), createdAt: n.createdAt, closedAt: n.closedAt, html: bare(n.bodyHTML), labels: tags(n.labels), people: logins(n.assignees),
         total: n.comments.totalCount,
         before: n.comments.pageInfo.hasPreviousPage ? n.comments.pageInfo.startCursor : null,
         comments: n.comments.nodes.map((c) => ({ id: c.id, ...who(c.author), at: c.createdAt, url: c.url, html: bare(c.bodyHTML) })),
@@ -323,7 +421,7 @@ function listen(wait = 2_000) {
     heard = Date.now();
     if (data === 'pong') return;
     const question = JSON.parse(data);
-    const answer = await readIssue(question);
+    const answer = question.do ? await act(question.do) : await readIssue(question);
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ id: question.id, ...answer }));
   };
 }
@@ -344,6 +442,24 @@ async function turn() {
   }
 }
 
+// After a change the lists follow at once, not at the next turn.
+async function follow() {
+  while (busy) await sleep(200);
+  busy = true;
+  try {
+    await poll();
+    await sync(true);
+  } finally {
+    busy = false;
+  }
+}
+
+async function readBody(req) {
+  let text = '';
+  for await (const part of req.setEncoding('utf8')) if ((text += part).length > MAX_BODY) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 createServer(async (req, res) => {
   // Only this PC, and only under its own name, so other websites can't read it.
@@ -359,6 +475,13 @@ createServer(async (req, res) => {
   }
   if (url.pathname === '/api/issue') {
     const { status, body } = await readIssue(Object.fromEntries(url.searchParams));
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(body ?? '{"ok":false}');
+  }
+  if (url.pathname === '/api/do' && req.method === 'POST') {
+    // A page of another website can send here too, but not under this address.
+    const isOwn = req.headers.origin === `http://${req.headers.host}` && /^application\/json\b/.test(req.headers['content-type'] ?? '');
+    const { status, body } = isOwn ? await act(await readBody(req)) : { status: 403 };
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     return res.end(body ?? '{"ok":false}');
   }
@@ -381,5 +504,6 @@ createServer(async (req, res) => {
   console.log(`http://localhost:${PORT}`);
   turn();
   listen();
+  for (const job of jobs.values()) if (!job.done) queue(job);
   setInterval(turn, POLL_MS);
 });

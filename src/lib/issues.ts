@@ -12,6 +12,8 @@ export type Issue = {
   by?: string
   avatar?: string
   labels?: Tag[]
+  // Who it is assigned to.
+  people?: string[]
   comments?: number
   comment?: { by: string; avatar?: string; at: string; text: string } | null
 }
@@ -31,6 +33,7 @@ export type Detail = {
   closedAt: string | null
   html: string
   labels: Tag[]
+  people?: string[]
   total: number
   before: string | null
   comments: { id: string; by: string; avatar?: string; at: string; url: string; html: string }[]

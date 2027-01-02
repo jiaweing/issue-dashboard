@@ -223,12 +223,12 @@ export function BoardForm({ board, onBoard, className }: { board: string; onBoar
       <div className="space-y-2">
         <Label htmlFor="board-token">
           Token
-          <a href="https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=read&pull_requests=read&metadata=read" target="_blank" rel="noopener noreferrer" className="ml-auto text-xs font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground">
+          <a href="https://github.com/settings/personal-access-tokens/new?name=Issue%20dashboard&issues=write&actions=write&pull_requests=read&metadata=read" target="_blank" rel="noopener noreferrer" className="ml-auto text-xs font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground">
             Create one
           </a>
         </Label>
         <Input id="board-token" type="password" autoComplete="off" className="max-md:h-11" placeholder="Optional" value={token} onChange={(e) => setToken(e.target.value)} />
-        <p className="text-xs text-muted-foreground">Shows your private repos and updates faster. Stays in this browser.</p>
+        <p className="text-xs text-muted-foreground">Shows your private repos and updates faster. To change issues and run Actions again, it needs Issues and Actions: Read and write. Stays in this browser.</p>
       </div>
       {error && (
         <p id="board-error" role="alert" className="text-sm text-destructive">

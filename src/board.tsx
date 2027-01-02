@@ -1,4 +1,4 @@
-import { CheckIcon, CircleCheckIcon, Columns3Icon, CopyIcon, ExternalLinkIcon, FilterIcon, FilterXIcon, HashIcon, LinkIcon, LockIcon, MessageSquareIcon, PanelRightOpenIcon, PlusIcon, SquareArrowOutUpRightIcon, TypeIcon } from "lucide-react"
+import { CheckIcon, CircleCheckIcon, CircleDotIcon, CircleSlashIcon, Columns3Icon, CopyIcon, CopyXIcon, ExternalLinkIcon, FilterIcon, FilterXIcon, HashIcon, LinkIcon, LockIcon, MessageSquareIcon, PanelRightOpenIcon, PlayIcon, PlusIcon, SquareArrowOutUpRightIcon, SquareCheckIcon, TagIcon, TypeIcon, UserPlusIcon } from "lucide-react"
 import { createContext, type KeyboardEvent, type MouseEvent, memo, type ReactNode, use, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -6,6 +6,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu"
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { Tags } from "@/issue-panel"
+import { closeIssues, openWindow, type Reason, reopenIssues, useActions } from "@/lib/actions"
 import { ago, type Issue, isPlainClick, keyOf, pathOf, type Repo, short } from "@/lib/issues"
 import { useSettings } from "@/lib/settings"
 import { startMarquee } from "@/lib/marquee"
@@ -330,6 +331,7 @@ const visit = (url: string) => window.open(url, "_blank", "noopener")
 type RepoMenuProps = { names: string[]; picked: string[]; wide: boolean; onPick: (names: string[]) => void; onPin: (names: string[]) => void; onCopy: (text: string) => void }
 
 export function RepoMenu({ names, picked, wide, onPick, onPin, onCopy }: RepoMenuProps) {
+  const { repos } = useActions()
   const all = names.every((n) => picked.includes(n))
   const one = names.length === 1 ? names[0] : null
   return (
@@ -356,10 +358,16 @@ export function RepoMenu({ names, picked, wide, onPick, onPin, onCopy }: RepoMen
             <ExternalLinkIcon />
             Open on GitHub
           </Item>
-          <Item onSelect={() => visit(`https://github.com/${one}/issues/new`)}>
+          <Item onSelect={() => (repos.has(one) ? openWindow({ what: "create", repo: one }) : visit(`https://github.com/${one}/issues/new`))}>
             <PlusIcon />
             New issue
           </Item>
+          {repos.has(one) && (
+            <Item onSelect={() => openWindow({ what: "runs", repo: one })}>
+              <PlayIcon />
+              Actions
+            </Item>
+          )}
         </>
       )}
       <Item onSelect={() => onCopy(names.join("\n"))}>
@@ -373,6 +381,54 @@ export function RepoMenu({ names, picked, wide, onPick, onPin, onCopy }: RepoMen
 export const linksOf = (issues: Issue[]) => issues.map((i) => i.url).join("\n")
 export const linesOf = (issues: Issue[]) => issues.map((i) => `${keyOf(i)} ${i.title}\n${i.url}`).join("\n")
 
+// Only for issues that may be changed from here.
+function Changes({ issues, onClosed }: { issues: Issue[]; onClosed: () => void }) {
+  const { repos } = useActions()
+  if (!issues.every((i) => repos.has(i.repo))) return null
+  const open = issues.filter((i) => i.state === "OPEN")
+  const close = (reason: Reason) => {
+    closeIssues(open, reason)
+    onClosed()
+  }
+  return (
+    <>
+      <Gap />
+      {open.length > 0 && (
+        <>
+          <Item onSelect={() => close("completed")}>
+            <CircleCheckIcon />
+            Close as completed
+          </Item>
+          <Item onSelect={() => close("not_planned")}>
+            <CircleSlashIcon />
+            Close as not planned
+          </Item>
+          {open.every((i) => i.repo === open[0].repo) && (
+            <Item onSelect={() => openWindow({ what: "close", issues: open, then: onClosed })}>
+              <CopyXIcon />
+              Close as duplicate
+            </Item>
+          )}
+        </>
+      )}
+      {open.length < issues.length && (
+        <Item onSelect={() => reopenIssues(issues)}>
+          <CircleDotIcon />
+          Reopen
+        </Item>
+      )}
+      <Item onSelect={() => openWindow({ what: "labels", issues })}>
+        <TagIcon />
+        Labels
+      </Item>
+      <Item onSelect={() => openWindow({ what: "people", issues })}>
+        <UserPlusIcon />
+        Assign
+      </Item>
+    </>
+  )
+}
+
 type IssueMenuProps = {
   issues: Issue[]
   isPicked: boolean
@@ -382,9 +438,10 @@ type IssueMenuProps = {
   onOnly: (repo: string) => void
   onPin: (repos: string[]) => void
   onCopy: (text: string) => void
+  onClosed: () => void
 }
 
-export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, onPin, onCopy }: IssueMenuProps) {
+export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, onPin, onCopy, onClosed }: IssueMenuProps) {
   const [issue] = issues
   if (issues.length > 1)
     return (
@@ -399,9 +456,10 @@ export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, on
           <Keys>{MOD} C</Keys>
         </Item>
         <Item onSelect={() => onToggle(issue)}>
-          <CircleCheckIcon />
+          <SquareCheckIcon />
           Unselect this one
         </Item>
+        <Changes issues={issues} onClosed={onClosed} />
       </>
     )
   if (!issue) return null
@@ -419,9 +477,10 @@ export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, on
         <ExternalLinkIcon />
         Open on GitHub
       </Item>
+      <Changes issues={issues} onClosed={onClosed} />
       <Gap />
       <Item onSelect={() => onToggle(issue)}>
-        <CircleCheckIcon />
+        <SquareCheckIcon />
         {isPicked ? "Unselect" : "Select"}
         <Keys>{MOD} click</Keys>
       </Item>
@@ -459,10 +518,13 @@ type PickerProps = {
   what?: string
   textOf?: (name: string) => string
   noteOf?: (name: string) => string
+  colorOf?: (name: string) => string | undefined
+  // Off where picking everything makes no sense.
+  all?: boolean
   className?: string
 }
 // A filter for repos or labels, in the popover on wide screens and in the filter drawer on phones.
-export function Picker({ names, picked, onChange, what = "repo", textOf = short, noteOf = (n) => n.split("/")[0], className }: PickerProps) {
+export function Picker({ names, picked, onChange, what = "repo", textOf = short, noteOf = (n) => n.split("/")[0], colorOf, all: hasAll = true, className }: PickerProps) {
   const [q, setQ] = useState("")
   const shift = useRef(false)
   const anchor = useRef("")
@@ -482,21 +544,23 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
       onKeyDownCapture={(e) => {
         shift.current = e.shiftKey
         // With text in the field, the keys belong to the text.
-        if (e.key.toLowerCase() !== "a" || !(e.ctrlKey || e.metaKey) || (q && !e.shiftKey)) return
+        if (!hasAll || e.key.toLowerCase() !== "a" || !(e.ctrlKey || e.metaKey) || (q && !e.shiftKey)) return
         e.preventDefault()
         all()
       }}
     >
       <CommandInput placeholder={`Search ${what}s`} aria-label={`Search ${what}s`} value={q} onValueChange={setQ} />
       <CommandList className="max-md:max-h-none max-md:overflow-visible">
-        <CommandEmpty>No {what} has this name.</CommandEmpty>
+        <CommandEmpty>Nothing found.</CommandEmpty>
         {shown.length > 0 && (
-          <CommandGroup onPointerDown={(e) => startMarquee(e, picked, onChange, true)}>
-            <CommandItem value=" all" onSelect={all} data-tip="Select all" data-keys={`${MOD} A`} className="max-md:min-h-11">
-              <Checkbox tabIndex={-1} aria-hidden checked={everything || (shown.some((n) => picked.includes(n)) && "indeterminate")} className="pointer-events-none" />
-              All
-              {picked.length > 0 && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{picked.length} selected</span>}
-            </CommandItem>
+          <CommandGroup onPointerDown={(e) => hasAll && startMarquee(e, picked, onChange, true)}>
+            {hasAll && (
+              <CommandItem value=" all" onSelect={all} data-tip="Select all" data-keys={`${MOD} A`} className="max-md:min-h-11">
+                <Checkbox tabIndex={-1} aria-hidden checked={everything || (shown.some((n) => picked.includes(n)) && "indeterminate")} className="pointer-events-none" />
+                All
+                {picked.length > 0 && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{picked.length} selected</span>}
+              </CommandItem>
+            )}
             {shown.map((n) => (
               <CommandItem
                 key={n}
@@ -504,12 +568,13 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
                 data-key={n}
                 className="select-none max-md:min-h-11"
                 onSelect={() => {
-                  if (shift.current && anchor.current) onChange([...new Set([...picked, ...between(shown, anchor.current, n)])])
+                  if (hasAll && shift.current && anchor.current) onChange([...new Set([...picked, ...between(shown, anchor.current, n)])])
                   else onChange(toggled(picked, n))
                   anchor.current = n
                 }}
               >
                 <Checkbox tabIndex={-1} aria-hidden checked={picked.includes(n)} className="pointer-events-none" />
+                {colorOf && <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: `#${colorOf(n)}` }} />}
                 <span className="min-w-0 truncate">{textOf(n)}</span>
                 <span className="ml-auto max-w-24 shrink-0 truncate text-xs text-muted-foreground">{noteOf(n)}</span>
               </CommandItem>

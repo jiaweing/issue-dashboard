@@ -86,6 +86,7 @@ type Found = {
   state: "open" | "closed"
   user: Author
   labels: Tag[]
+  assignees?: { login: string }[] | null
   comments: number
   created_at: string
   updated_at: string
@@ -101,6 +102,7 @@ const cut = (text: string) => {
   return line.length > SNIPPET ? `${line.slice(0, SNIPPET)}…` : line
 }
 const tags = (labels: Tag[]) => labels.map((l) => ({ name: l.name, color: l.color }))
+const logins = (people: Found["assignees"]) => (people ?? []).map((p) => p.login)
 const repoOf = (found: Found) => found.repository_url.slice(`${API}/repos/`.length)
 
 export function readAccounts(names: string[], last: State | null, lastAt = 0) {
@@ -260,6 +262,7 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
         closedAt: i.closed_at,
         ...who(i.user),
         labels: tags(i.labels),
+        people: logins(i.assignees),
         comments: i.comments,
         comment: comments.get(i.html_url)?.comment ?? null,
       })
@@ -317,6 +320,7 @@ export async function readIssue({ repo, number }: Target, before: string | undef
     closedAt: issue.closed_at,
     html: issue.body_html ?? "",
     labels: tags(issue.labels),
+    people: logins(issue.assignees),
     total: issue.comments,
     before: olderThan(page),
     comments: issue.comments ? await readPage(page) : [],

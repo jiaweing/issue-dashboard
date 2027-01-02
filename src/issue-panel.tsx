@@ -7,13 +7,15 @@ import { Button } from "@/components/ui/button"
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { ResizableGrip } from "@/components/ui/resizable"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
-import { ago, type Detail, isPlainClick, type Issue, short, type Tag, type Target } from "@/lib/issues"
+import { isAsking, useActions } from "@/lib/actions"
+import { ago, type Detail, isPlainClick, type Issue, keyOf, short, type Tag, type Target } from "@/lib/issues"
 import { readDetail } from "@/lib/source"
 import { useSwipe } from "@/lib/touch"
 import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
 import { openPicture, Pictures, usePictures, type Viewer } from "@/pictures"
 import { Avatar } from "@/tip"
+import { CommentBox, CommentForm, commentIn, IssueButtons, NoteText, OwnComment, TitleForm, useCommentEdit } from "@/writing"
 
 const ISSUE_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)(?:#.*)?$/
 
@@ -39,7 +41,7 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
 const clean = (html: string) =>
   DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "button"], FORBID_ATTR: ["style", "id", "name"] })
 
-const known = new Map<string, { detail: Detail; at: string | undefined; loaded: number }>()
+const known = new Map<string, { detail: Detail; at: string | undefined; turn: number; loaded: number }>()
 // The links to private pictures stop working after five minutes.
 const KEEP_MS = 4 * 60_000
 
@@ -49,7 +51,7 @@ export const BoardName = createContext("")
 // A refresh brings the newest comments. Older ones that are already on screen stay.
 function join(old: Detail | undefined, next: Detail): Detail {
   const first = next.comments[0]?.at
-  const older = old && first ? old.comments.filter((c) => c.at < first) : []
+  const older = old && first && next.before ? old.comments.filter((c) => c.at < first) : []
   return older.length ? { ...next, comments: [...older, ...next.comments], before: old!.before } : next
 }
 
@@ -57,6 +59,9 @@ function join(old: Detail | undefined, next: Detail): Detail {
 export function useDetail(target: Target | null, at: string | undefined) {
   const board = use(BoardName)
   const key = target ? `${target.repo}/${target.number}` : ""
+  // A change from here shows before the list knows it.
+  const { turns } = useActions()
+  const turn = (target && turns.get(keyOf(target))) ?? 0
   const [, render] = useState(0)
   const [failed, setFailed] = useState<string | null>(null)
   const [tries, setTries] = useState(0)
@@ -65,11 +70,11 @@ export function useDetail(target: Target | null, at: string | undefined) {
   useEffect(() => {
     setFailed(null)
     const have = known.get(key)
-    if (!target || (have && have.at === at && Date.now() - have.loaded < KEEP_MS)) return
+    if (!target || (have && have.at === at && have.turn === turn && Date.now() - have.loaded < KEEP_MS)) return
     const stop = new AbortController()
     readDetail(target, at ? { at } : {}, board, stop.signal).then(
       (next) => {
-        known.set(key, { detail: join(known.get(key)?.detail, next), at, loaded: Date.now() })
+        known.set(key, { detail: join(known.get(key)?.detail, next), at, turn, loaded: Date.now() })
         render((n) => n + 1)
       },
       (e) => {
@@ -77,7 +82,7 @@ export function useDetail(target: Target | null, at: string | undefined) {
       },
     )
     return () => stop.abort()
-  }, [key, at, tries, board])
+  }, [key, at, turn, tries, board])
 
   const detail = known.get(key)?.detail ?? null
   async function more() {
@@ -207,13 +212,21 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   useEffect(() => {
     if (!target) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || viewer.current?.isOpen() || (e.target as Element).closest("input")) return
+      if (e.ctrlKey || e.metaKey || e.altKey || viewer.current?.isOpen() || isAsking() || (e.target as Element).closest("input, textarea, select")) return
       const to = e.key === "j" ? next : e.key === "k" ? prev : undefined
       if (to) onStep(to)
     }
     addEventListener("keydown", onKey)
     return () => removeEventListener("keydown", onKey)
   })
+
+  const { me, repos: writable, edits, note } = useActions()
+  const { edit, start, stop } = useCommentEdit(shown?.target)
+  const [isTitling, setTitling] = useState(false)
+  useEffect(() => {
+    stop()
+    setTitling(false)
+  }, [target])
 
   // Chrome's scrollTo returns a promise, which React would take for a cleanup.
   useEffect(() => void text.current?.scrollTo(0, 0), [target])
@@ -224,10 +237,15 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
 
   if (!shown) return null
   const { repo, number } = shown.target
-  const title = detail?.title ?? shown.issue?.title ?? `${short(repo)} #${number}`
-  const state = shown.issue?.state ?? detail?.state
+  const change = edits.get(keyOf(shown.target))
+  const title = change?.title ?? detail?.title ?? shown.issue?.title ?? `${short(repo)} #${number}`
+  const state = change?.state ?? detail?.state ?? shown.issue?.state
+  const labels = change?.labels ?? detail?.labels ?? shown.issue?.labels
+  const people = change?.people ?? detail?.people ?? shown.issue?.people ?? []
   const url = detail?.url ?? shown.issue?.url ?? `https://github.com/${repo}/issues/${number}`
   const Title = phone ? DrawerTitle : SheetTitle
+  // Set when this issue may be changed from here.
+  const mine: Issue | null = state && writable.has(repo) ? { what: "updated", updatedAt: "", closedAt: null, ...shown.issue, repo, number, url, title, state, labels, people } : null
 
   const content: ReactNode = (
     <Pictures host={host} ref={viewer}>
@@ -253,9 +271,15 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
           </Button>
         )}
       </div>
+      {note && (
+        <div role="status" className="mx-4 flex shrink-0 rounded-lg bg-muted/50 pl-3 text-sm md:mx-6 md:mt-2">
+          <NoteText className="min-w-0 flex-1 justify-between" />
+        </div>
+      )}
       <DrawerBody ref={text} tabIndex={-1} data-pictures="" {...(phone && swipe)} className="space-y-6 px-4 pt-2 pb-10 outline-none md:px-6">
         <div className="space-y-3">
-          <Title className="text-xl leading-snug wrap-anywhere">{title}</Title>
+          <Title className={cn("text-xl leading-snug wrap-anywhere", mine && isTitling && "sr-only")}>{title}</Title>
+          {mine && isTitling && <TitleForm issue={mine} onDone={() => setTitling(false)} />}
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             {state && (
               <Badge variant="secondary" className="gap-1.5">
@@ -270,7 +294,9 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
               </span>
             )}
           </div>
-          <Tags labels={detail?.labels ?? shown.issue?.labels} />
+          <Tags labels={labels} />
+          {people.length > 0 && <p className="text-sm text-muted-foreground">Assigned to {people.join(", ")}</p>}
+          {mine && <IssueButtons issue={mine} onTitle={() => setTitling(true)} />}
         </div>
         {failed ? (
           <div className="space-y-3 py-8 text-center text-sm text-muted-foreground">
@@ -284,23 +310,29 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
             {(d) => (
               <div className="space-y-6">
                 {d.html && <Html html={d.html} repos={repos} onOpen={onOpen} />}
+                {mine && <CommentBox key={keyOf(mine)} issue={mine} />}
                 {d.total > 0 && (
                   <section className="space-y-3" aria-label="Comments">
                     <h3 className="text-sm font-medium">
                       {d.total} {d.total === 1 ? "comment" : "comments"}
                     </h3>
-                    {d.comments.toReversed().map((c) => (
+                    {d.comments.toReversed().map((c) => {
+                      const id = mine && c.by === me ? commentIn(c.url) : 0
+                      const text = id > 0 && edit?.comment === id ? edit.text : null
+                      return (
                       <article key={c.id} className="space-y-2 rounded-lg bg-muted/50 p-4">
-                        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
                           <Avatar login={c.by} path={c.avatar} size={24} />
                           <span className="min-w-0 flex-1 truncate font-medium text-foreground">{c.by}</span>
                           <a href={c.url} target="_blank" rel="noopener noreferrer" data-time={c.at} className="rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50">
                             {ago(c.at)}
                           </a>
-                        </p>
-                        <Html html={c.html} repos={repos} onOpen={onOpen} />
+                          {id > 0 && <OwnComment target={shown.target} comment={id} onEdit={() => start(id)} />}
+                        </div>
+                        {text === null ? <Html html={c.html} repos={repos} onOpen={onOpen} /> : <CommentForm target={shown.target} comment={id} text={text} onDone={stop} />}
                       </article>
-                    ))}
+                      )
+                    })}
                     {d.before && (
                       <Button variant="secondary" className="w-full max-md:h-11" disabled={loadingMore} onClick={more}>
                         {loadingMore ? "Loading" : "Show older comments"}
@@ -316,8 +348,9 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
     </Pictures>
   )
 
-  // Escape closes an open picture first, then the issue.
+  // Escape ends an edit or closes an open picture first, then the issue.
   const onEscapeKeyDown = (e: KeyboardEvent) => {
+    if (document.activeElement?.closest("[data-edit]")) return e.preventDefault()
     if (!viewer.current?.isOpen()) return
     e.preventDefault()
     viewer.current.close()

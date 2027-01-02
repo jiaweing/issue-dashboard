@@ -1,7 +1,8 @@
-import { ChartColumnIcon, Columns3Icon, CopyIcon, LinkIcon, ListFilterIcon, LoaderCircleIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react"
+import { ChartColumnIcon, CircleCheckIcon, Columns3Icon, CopyIcon, LinkIcon, ListFilterIcon, LoaderCircleIcon, PlusIcon, SearchIcon, SlidersHorizontalIcon, TagIcon, UserPlusIcon, XIcon } from "lucide-react"
 import { lazy, type PointerEvent, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { Skeleton, SkeletonBox } from "skullet/react"
 import { Change, IssueItem, IssueMenu, keysIn, LIST_LOOK, linesOf, linksOf, Picker, RepoMenu, RepoRow, Rows, toggled, usePicks } from "@/board"
+import { ChangeWindow, lastRepo } from "@/change"
 import { CommandMenu } from "@/command-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -13,6 +14,8 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { BoardName, IssuePanel } from "@/issue-panel"
+import { connect, openWindow, pruneEdits, say, useActions, withEdits } from "@/lib/actions"
+import { readToken } from "@/lib/github"
 import { useInstall } from "@/lib/install"
 import { type Issue, keyOf, pathOf, sameIssue, short, type State, type Target } from "@/lib/issues"
 import { isCovered, isOutside, startMarquee } from "@/lib/marquee"
@@ -28,6 +31,7 @@ import { Peek } from "@/peek"
 import { Pictures } from "@/pictures"
 import { ChartsOrTables, Labels, LabelsButton, Periods, StatsOptions } from "@/stats-filters"
 import { Tips } from "@/tip"
+import { NoteText } from "@/writing"
 
 const readStats = () => import("@/stats")
 const StatsPage = lazy(readStats)
@@ -96,7 +100,9 @@ const typing = (e: KeyboardEvent) => e.target instanceof Element && !!e.target.c
 
 export default function App() {
   const [{ board, page: wanted, target, from }, setRoute] = useState(firstRoute)
-  const { state, fresh, clearFresh, status, error, phone, h, hasFeed, refresh } = useIssues(board)
+  const { state: read, isMine, fresh, clearFresh, status, error, phone, h, hasFeed, refresh } = useIssues(board)
+  const { repos: writable, edits, note } = useActions()
+  const state = useMemo(() => read && withEdits(read, edits), [read, edits])
   const hasStats = !board && hasFeed
   const pages = hasStats ? ALL : WITHOUT_STATS
   const page = pages.includes(wanted) ? wanted : "repos"
@@ -110,7 +116,6 @@ export default function App() {
   const [choices, setChoices] = useState(loadChoices)
   // The rows of the stats around the open issue, as they were when it was opened.
   const [listed, setListed] = useState<Issue[]>([])
-  const [said, setSaid] = useState("")
   const closing = useRef(false)
   const isPhone = usePhone()
   const wide = useWide()
@@ -136,11 +141,9 @@ export default function App() {
     addEventListener("popstate", back)
     return () => removeEventListener("popstate", back)
   }, [])
-  useEffect(() => {
-    if (!said) return
-    const timer = setTimeout(() => setSaid(""), 1800)
-    return () => clearTimeout(timer)
-  }, [said])
+  // On the board of a name, the visitor's own token decides what may be changed.
+  const token = board ? readToken() : ""
+  useEffect(() => connect(board, board ? !!token : isMine), [board, token, isMine])
   // Picks belong to the lists they were made in.
   useEffect(() => setPicked([]), [board, page, wide])
 
@@ -169,8 +172,8 @@ export default function App() {
   }
   const copy = (text: string) =>
     navigator.clipboard.writeText(text).then(
-      () => setSaid("Copied"),
-      () => setSaid("This browser does not allow copying"),
+      () => say("Copied"),
+      () => say("This browser does not allow copying", { bad: true }),
     )
 
   const names = useMemo(() => (state?.repos ?? []).map((r) => r.name).sort((a, b) => short(a).localeCompare(short(b))), [state])
@@ -191,6 +194,11 @@ export default function App() {
   const at = around.findIndex((i) => sameIssue(i, target))
   const everyIssue = useMemo(() => new Map([...(state?.closed ?? []), ...(state?.updates ?? [])].map((i) => [keyOf(i), i])), [state])
   const pickedIssues = picked.map((k) => everyIssue.get(k)).filter((i) => !!i)
+  const canChange = pickedIssues.length > 0 && pickedIssues.every((i) => writable.has(i.repo))
+  const shownIssue = target ? (everyIssue.get(keyOf(target)) ?? around[at]) : undefined
+  function newIssue() {
+    openWindow({ what: "create", repo: [repos.length === 1 ? repos[0] : "", target?.repo ?? "", lastRepo()].find((name) => writable.has(name)) ?? "" })
+  }
 
   function pickRepos(next: string[]) {
     setShown(SHOWN)
@@ -298,6 +306,7 @@ export default function App() {
 
   // Changes twice a minute, which brings the times in the rows up to date.
   const now = Math.floor(Date.now() / 30_000)
+  useEffect(() => pruneEdits(read), [read, edits, now])
   const isPicked = new Set(picked)
 
   function list(panel: string, found: Lists) {
@@ -339,6 +348,7 @@ export default function App() {
                 onOnly={(repo) => pickRepos([repo])}
                 onPin={pin}
                 onCopy={copy}
+                onClosed={() => isPicked.has(key) && setPicked([])}
               />
             )
           }}
@@ -454,6 +464,11 @@ export default function App() {
             {!start && (
               <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Search" data-tip="Search" data-keys={`${MOD} K`} onClick={() => setCommands(true)}>
                 <SearchIcon />
+              </Button>
+            )}
+            {!start && writable.size > 0 && (
+              <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="New issue" data-tip="New issue" onClick={newIssue}>
+                <PlusIcon />
               </Button>
             )}
             <SettingsMenu install={install} board={board} hasFeed={hasFeed} at={settings} onAt={setSettings} onBoard={openBoard} />
@@ -687,19 +702,33 @@ export default function App() {
           </>
         )}
 
-        {(pickedIssues.length > 0 || said) && (
+        {(pickedIssues.length > 0 || note) && (
           <div className="pointer-events-none fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 flex justify-center">
             <div className="pointer-events-auto flex items-center gap-1 rounded-xl bg-popover p-1.5 pl-4 text-sm shadow-lg ring-1 ring-foreground/5" role="status">
-              {said ? (
-                <span className="py-1.5 pr-3 max-md:py-2.5">{said}</span>
+              {note ? (
+                <NoteText />
               ) : (
                 <>
-                  <span className="mr-2 whitespace-nowrap tabular-nums">{pickedIssues.length} selected</span>
-                  <Button variant="ghost" className="max-md:h-11" onClick={() => copy(linksOf(pickedIssues))}>
+                  <span className="mr-2 whitespace-nowrap tabular-nums">
+                    {pickedIssues.length}
+                    <span className={cn(canChange && "max-sm:sr-only")}> selected</span>
+                  </span>
+                  {canChange &&
+                    [
+                      ...(pickedIssues.some((i) => i.state === "OPEN") ? [{ text: "Close", Icon: CircleCheckIcon, run: () => openWindow({ what: "close", issues: pickedIssues, then: () => setPicked([]) }) }] : []),
+                      { text: "Labels", Icon: TagIcon, run: () => openWindow({ what: "labels", issues: pickedIssues }) },
+                      { text: "Assign", Icon: UserPlusIcon, run: () => openWindow({ what: "people", issues: pickedIssues }) },
+                    ].map(({ text, Icon, run }) => (
+                      <Button key={text} variant="ghost" className="max-sm:size-11 max-sm:px-0 max-md:h-11" aria-label={text} onClick={run}>
+                        <Icon />
+                        <span className="max-sm:hidden">{text}</span>
+                      </Button>
+                    ))}
+                  <Button variant="ghost" className={cn("max-md:h-11", canChange && "max-sm:size-11 max-sm:px-0")} aria-label="Copy links" onClick={() => copy(linksOf(pickedIssues))}>
                     <LinkIcon />
-                    Links
+                    <span className={cn(canChange && "max-sm:hidden")}>Links</span>
                   </Button>
-                  <Button variant="ghost" className="max-md:h-11" onClick={() => copy(linesOf(pickedIssues))} data-tip="Copy titles and links" data-keys={`${MOD} C`}>
+                  <Button variant="ghost" className={cn("max-md:h-11", canChange && "max-sm:hidden")} onClick={() => copy(linesOf(pickedIssues))} data-tip="Copy titles and links" data-keys={`${MOD} C`}>
                     <CopyIcon />
                     List
                   </Button>
@@ -731,10 +760,12 @@ export default function App() {
           other={hasStats ? (onStats ? "Lists" : "Stats") : null}
           onOther={() => pager.to(onStats ? "repos" : "stats")}
           onClearFresh={() => clearFresh()}
+          about={pickedIssues.length ? pickedIssues : shownIssue ? [shownIssue] : []}
+          onNew={newIssue}
         />
         <IssuePanel
           target={target}
-          issue={around[at] ?? (target ? everyIssue.get(keyOf(target)) : undefined)}
+          issue={shownIssue}
           repos={known}
           prev={at > 0 ? around[at - 1] : undefined}
           next={at >= 0 ? around[at + 1] : undefined}
@@ -742,6 +773,7 @@ export default function App() {
           onOpen={(to) => openIssue(to)}
           onClose={closeIssue}
         />
+        <ChangeWindow listed={[...everyIssue.values()]} onOpen={(to) => openIssue(to)} />
         <Tips />
       </div>
     </BoardName>

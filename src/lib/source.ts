@@ -205,7 +205,9 @@ export function useIssues(board: string) {
                   ? { text: "Updating", bad: false }
                   : { text: answer.at ? `${ago(answer.at)} ago` : "No data yet", bad: true, why: "The computer that reads GitHub for this page has stopped sending numbers. Refreshing can't fix that. The page goes on by itself when the computer is back." }
                 : { text: "Live", bad: false }
-  return { state: last?.state ?? null, fresh, clearFresh, status, error: answer?.error ?? null, phone: answer?.phone, h: answer ? (answer.h ?? "") : undefined, hasFeed, refresh }
+  // Whether this device may see everything on the site's own feed. Only then may it change something too.
+  const isMine = !board && hasFeed && !!last?.v && !last.v.endsWith("-public")
+  return { state: last?.state ?? null, isMine, fresh, clearFresh, status, error: answer?.error ?? null, phone: answer?.phone, h: answer ? (answer.h ?? "") : undefined, hasFeed, refresh }
 }
 
 const HISTORY_MS = 60_000
