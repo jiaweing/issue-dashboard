@@ -99,9 +99,18 @@ export function startMarquee(e: PointerEvent<HTMLElement>, picked: string[], onP
     },
     on,
   )
-  addEventListener("pointerup", end, on)
+  addEventListener(
+    "pointerup",
+    () => {
+      // A quick drag can end before its last frame was drawn.
+      if (frame) draw()
+      end()
+    },
+    on,
+  )
   addEventListener("pointercancel", end, on)
-  addEventListener("blur", end, on)
+  // Of the window. The press also takes the focus away from what had it before.
+  addEventListener("blur", (b) => b.target === window && end(), on)
   // Text and pictures in the rows would start a drag of their own.
   addEventListener("selectstart", (s) => s.preventDefault(), on)
   addEventListener("dragstart", (s) => s.preventDefault(), on)
