@@ -46,7 +46,7 @@ addEventListener("storage", (e) => e.key === KEPT && put(kept()))
 
 function clean(tag?: string) {
   forgetRepos()
-  for (const key of Object.keys(localStorage)) if (key.startsWith("issues-last:")) localStorage.removeItem(key)
+  for (const key of Object.keys(localStorage)) if (key.startsWith("issues-last")) localStorage.removeItem(key)
   for (const key of Object.keys(sessionStorage)) if (key.startsWith("issues-draft:")) sessionStorage.removeItem(key)
   // The server forgets its jobs together with the login. Sent again, they would run twice.
   try {

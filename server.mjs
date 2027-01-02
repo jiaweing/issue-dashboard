@@ -26,6 +26,7 @@ const WEEK_MS = 7 * 86_400_000;
 const BEAT_MS = 30_000;
 const HISTORY_MS = 60_000;
 const SNIPPET = 240;
+const GROUP = 16; // repos in one question
 const MINE_MS = 5 * 60_000;
 const ANSWER_MS = 2_000;
 const JOB_MS = 2 * 86_400_000;
@@ -68,6 +69,7 @@ async function readToken() {
   token = stdout.trim();
 }
 
+class TooMuch extends Error {}
 const limited = () => new Error(`GitHub's limit is reached until ${new Date(limitedUntil).toISOString()}`);
 async function gql(query, variables = {}, retry = true) {
   // Asking on during the wait makes it longer.
@@ -93,6 +95,8 @@ async function gql(query, variables = {}, retry = true) {
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const body = await res.json();
   if (!body.data && body.errors?.some((e) => /^RATE_LIMIT/.test(e.type))) throw limit();
+  // GitHub leaves out what was too much for it. Half an answer would look like empty lists.
+  if (body.errors?.some((e) => e.type === 'RESOURCE_LIMITS_EXCEEDED')) throw new TooMuch('GitHub found the question too big');
   if (!body.data) throw new Error(body.errors?.[0]?.message || 'GitHub sent no data');
   return body.data;
 }
@@ -321,21 +325,33 @@ async function readIssue({ repo, number, before }) {
   }
 }
 
-async function poll() {
-  lastPoll = Date.now();
-  discoverSoon();
-  if (!repos.length) return;
+// What the lists need of some repos. Too much for GitHub at once: then in halves.
+async function readRepos(ids) {
   try {
-    const data = await gql(
+    const { nodes } = await gql(
       `query($ids: [ID!]!) {
         nodes(ids: $ids) { ... on Repository { id nameWithOwner url isPrivate owner { avatarUrl } all: issues { totalCount }
           open: issues(states: OPEN) { totalCount }
           recent: issues(first: 30, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...I } }
           closed: issues(first: 30, states: CLOSED, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...I } } } } }
       fragment I on Issue { id number title url state createdAt updatedAt closedAt }`,
-      { ids: repos },
+      { ids },
     );
-    const list = data.nodes.filter((r) => r?.open && r.recent?.nodes && r.closed?.nodes);
+    return nodes;
+  } catch (e) {
+    if (!(e instanceof TooMuch) || ids.length === 1) throw e;
+    const half = Math.ceil(ids.length / 2);
+    return [...await readRepos(ids.slice(0, half)), ...await readRepos(ids.slice(half))];
+  }
+}
+
+async function poll() {
+  lastPoll = Date.now();
+  discoverSoon();
+  if (!repos.length) return;
+  try {
+    const groups = Array.from({ length: Math.ceil(repos.length / GROUP) }, (_, i) => repos.slice(i * GROUP, i * GROUP + GROUP));
+    const list = (await Promise.all(groups.map(readRepos))).flat().filter((r) => r?.open && r.recent?.nodes && r.closed?.nodes);
     if (Date.now() - lastToday > TODAY_MS) {
       await countToday(list.map((r) => r.nameWithOwner)).catch((e) => log('today:', e.message));
     }
