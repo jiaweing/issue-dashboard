@@ -18,7 +18,8 @@ import { BoardName, IssuePanel } from "@/issue-panel"
 import { useInstall } from "@/lib/install"
 import { type Issue, keyOf, pathOf, sameIssue, short, type State, type Target } from "@/lib/issues"
 import { freshKey, useIssues } from "@/lib/source"
-import { usePull, useSwipe } from "@/lib/touch"
+import { usePager } from "@/lib/pager"
+import { usePull } from "@/lib/touch"
 import { cn } from "@/lib/utils"
 import { BOARD, type Board, DEFAULTS, issuesOf, KINDS, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadView, MOD, repoOf, SORTS, titleOf, usePhone, useWide, type View } from "@/lib/view"
 import { Panels } from "@/panels"
@@ -118,10 +119,8 @@ export default function App() {
   useEffect(() => setPicked([]), [board, page, wide])
 
   function go(next: Page) {
-    if (next === page) return
     history.pushState(null, "", pathFor(board, next))
     setRoute({ board, page: next, target: null, from: next === "closed" ? "closed" : "updates" })
-    scrollTo(0, 0)
   }
   function openBoard(next: string) {
     if (next) localStorage.setItem(START, next)
@@ -175,7 +174,7 @@ export default function App() {
     if (wide) return pickRepos(repos.length === 1 && repos[0] === name ? [] : [name])
     // With one list on screen, a picked repo leads to its issues.
     pickRepos([name])
-    go("updates")
+    pager.to("updates")
   }
   function pressIssue(key: string, panel: string) {
     // On a touch screen there is no Ctrl, so a tap goes on with a selection.
@@ -234,10 +233,7 @@ export default function App() {
     return () => removeEventListener("keydown", onKey)
   }, [])
 
-  const swipe = useSwipe((step) => {
-    const next = pages[pages.indexOf(page) + step]
-    if (next) go(next)
-  })
+  const pager = usePager(pages, page, go, isPhone)
   const { pull, busy } = usePull(refresh, isPhone)
 
   // Changes twice a minute, which brings the times in the rows up to date.
@@ -319,6 +315,7 @@ export default function App() {
       <Toggle text="Latest comment" on={view.comments} disabled={view.layout === "compact"} onChange={(comments) => set({ comments })} />
     </div>
   )
+  const foundIn = (data: State) => (data === state && lists ? lists : listsOf(data, DEFAULTS))
   // The form takes the place of the lists until there is something to show.
   const start = !state && (!hasFeed ? !board : !!error && !!board)
 
@@ -504,12 +501,20 @@ export default function App() {
             )}
 
             {!wide && (
-              <div className="sticky top-0 z-30 -mx-4 space-y-2 bg-background px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-                <Tabs value={page} onValueChange={(p) => go(p as Page)}>
-                  <TabsList className="h-11 w-full">
-                    <TabsTrigger value="repos">Repos</TabsTrigger>
-                    <TabsTrigger value="updates">Updates</TabsTrigger>
-                    <TabsTrigger value="closed">Closed</TabsTrigger>
+              <div ref={pager.bar} className="sticky top-0 z-30 -mx-4 space-y-2 bg-background px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+                <Tabs value={page} onValueChange={(p) => pager.to(p as Page)}>
+                  <TabsList className="relative h-11 w-full">
+                    <span
+                      ref={pager.mark}
+                      aria-hidden
+                      className="absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/3)] rounded-md bg-background shadow-sm transition-transform duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none dark:bg-input/30"
+                      style={pager.markStyle}
+                    />
+                    {pages.map((p) => (
+                      <TabsTrigger key={p} value={p} className="capitalize data-[state=active]:bg-transparent group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent">
+                        {p}
+                      </TabsTrigger>
+                    ))}
                   </TabsList>
                 </Tabs>
                 {isPhone && repos.length > 0 && page !== "repos" && (
@@ -522,19 +527,29 @@ export default function App() {
             )}
 
             <Pictures>
-              <main className={cn("min-h-0 flex-1", wide ? "overflow-clip [overflow-clip-margin:4px] [&>div]:h-full [&>div>div]:h-full [&_[skullet-ghost]]:h-full [&_[skullet-loading]]:h-full" : "-mx-2")} {...(isPhone && swipe)}>
-                <Skeleton data={state} sample={sample} label="Loading issues">
-                  {(data) => {
-                    const found = data === state && lists ? lists : listsOf(data, DEFAULTS)
-                    return wide ? (
-                      <Panels board={layout} panels={shownPanels} onBoard={setLayout} countOf={(panel) => (panel === "repos" ? found.repos.length : issuesOf(panel, found).length)}>
-                        {(panel) => list(panel, found)}
-                      </Panels>
-                    ) : (
-                      <div>{list(page, found)}</div>
-                    )
-                  }}
-                </Skeleton>
+              <main className={cn("min-h-0 flex-1", wide ? "overflow-clip [overflow-clip-margin:4px] [&>div]:h-full [&>div>div]:h-full [&_[skullet-ghost]]:h-full [&_[skullet-loading]]:h-full" : "-mx-4 touch-pan-y touch-pinch-zoom overflow-x-clip px-2")} {...pager.swipe}>
+                {wide ? (
+                  <Skeleton data={state} sample={sample} label="Loading issues">
+                    {(data) => {
+                      const found = foundIn(data)
+                      return (
+                        <Panels board={layout} panels={shownPanels} onBoard={setLayout} countOf={(panel) => (panel === "repos" ? found.repos.length : issuesOf(panel, found).length)}>
+                          {(panel) => list(panel, found)}
+                        </Panels>
+                      )
+                    }}
+                  </Skeleton>
+                ) : (
+                  <div ref={pager.track} className="relative">
+                    {pager.panes.map((pane) => (
+                      <div key={pane.page} {...pane.props}>
+                        <Skeleton data={state} sample={sample} label="Loading issues">
+                          {(data) => list(pane.page, foundIn(data))}
+                        </Skeleton>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </main>
               <Peek find={(key) => everyIssue.get(key)} repos={known} onOpen={(to) => openIssue(to)} />
             </Pictures>
@@ -576,7 +591,7 @@ export default function App() {
           onIssue={(to) => openIssue(to)}
           onRepo={(name) => {
             pickRepos([name])
-            if (!wide) go("updates")
+            if (!wide) pager.to("updates")
           }}
           onPanel={togglePanel}
           onResetPanels={() => setLayout(BOARD)}

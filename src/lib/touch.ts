@@ -1,6 +1,6 @@
 import { type TouchEvent, useEffect, useRef, useState } from "react"
 
-const scrollsSideways = (el: Element | null): boolean =>
+export const scrollsSideways = (el: Element | null): boolean =>
   !!el && el !== document.body && ((el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) || scrollsSideways(el.parentElement))
 
 // A quick flick to the side goes one step on. The edges of the screen belong to the phone's own Back gesture.
