@@ -15,6 +15,8 @@ export default defineConfig({
     channel: "chrome",
     bypassCSP: true,
     serviceWorkers: "block",
+    // What the live site did, for the issues.
+    video: live ? { mode: "on", size: { width: 1440, height: 900 } } : "off",
     // The tests pull a scrollbar, and Playwright hides them.
     launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] },
   },
