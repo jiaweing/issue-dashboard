@@ -3,12 +3,14 @@
 // One issue with its comments is asked from the PC over a socket that the PC keeps open.
 // Changes on GitHub go the same way, and only from a device that sees all repos.
 // Somebody who logs in with GitHub reads and changes what their own account may, see login.js. The owner of the board sees all repos.
+// Their rules are kept too, see rules.js.
 import { DurableObject } from "cloudflare:workers"
 import { check } from "../actions.mjs"
 import { QUERIES } from "../queries.mjs"
 import { canLogin, finishLogin, keepCookie, Login, logout, mayRead, passOn, same, startLogin, visitorOf } from "./login.js"
+import { isBoard, readRules, Rules, rulesOf } from "./rules.js"
 
-export { Login }
+export { Login, Rules }
 
 const WATCH_MS = 45_000
 const KEEP_MS = 60_000
@@ -213,6 +215,26 @@ async function answer(req, env) {
     if (!wanted) return json({ ok: false }, { status: refused })
     const { status, body } = await board.act(wanted.job ?? wanted)
     return json(body ?? { ok: false }, { status })
+  }
+
+  if (url.pathname === "/api/rules" && (req.method === "GET" || req.method === "PUT")) {
+    if (req.method === "PUT" && !isOurs) return json({ ok: false }, { status: 403 })
+    const name = (url.searchParams.get("board") ?? "").toLowerCase()
+    if (!isBoard(name)) return json({ ok: false }, { status: 400 })
+    const hasOwn = !name && (await hasKey())
+    const { user } = hasOwn ? {} : await visitor()
+    if (!hasOwn && !user) return json({ ok: false }, { status: 401 })
+    // The page still belongs to an earlier login of this browser.
+    if (user && req.headers.get("x-login") !== user.tag) return json({ ok: false }, { status: 409 })
+    const isOwn = hasOwn || (!name && isOwner(user))
+    const store = rulesOf(env, isOwn ? null : user)
+    const login = isOwn ? "" : user.tag
+    const of = isOwn ? "own" : String(user.id)
+    if (req.method === "GET") return json({ of, ok: true, ...(await store.read(name, login)) })
+    const { sent, status: refused } = await readRules(req)
+    if (!sent) return json({ ok: false }, { status: refused })
+    const kept = await store.write(name, login, sent)
+    return kept ? json({ of, ...kept }, { status: kept.ok ? 200 : 412 }) : json({ ok: false }, { status: 507 })
   }
 
   if (canLogin(env)) {

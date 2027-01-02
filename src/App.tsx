@@ -24,7 +24,7 @@ import { isCovered, isOutside, startMarquee } from "@/lib/marquee"
 import { usePager } from "@/lib/pager"
 import { fillOrder } from "@/lib/panel-drag"
 import { freshKey, HISTORY_MS, useHistory, useIssues } from "@/lib/source"
-import { changeRules, rulesOf, useRules } from "@/lib/rule-store"
+import { changeRules, rulesOf, useRules, useRuleSync } from "@/lib/rule-store"
 import { factOfLabel, isBeyondStats, labelsLeftOut, leftOut, needsIssues, readHash, renameIn, type Rule, rulesIn, siftRows, toggleOut, WHOLE } from "@/lib/rules"
 import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices, withRest } from "@/lib/stats"
 import { usePull } from "@/lib/touch"
@@ -136,6 +136,7 @@ export default function App() {
   // The rows of the stats around the open issue, as they were when it was opened.
   const [listed, setListed] = useState<Issue[]>([])
   const rules = useRules(board)
+  useRuleSync(board, me?.tag ?? (!board && isMine ? "own" : ""), me?.tag ?? "")
   // The panel that shows what its rules hide.
   const [peeked, setPeeked] = useState("")
   const [opening, setOpening] = useState(sharedAtStart)

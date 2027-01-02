@@ -3,6 +3,7 @@
 // each session is an object of its own, which keeps them sealed, renews them and makes the changes of its visitor.
 import { DurableObject } from "cloudflare:workers"
 import { gitHub, work } from "../actions.mjs"
+import { rulesOf } from "./rules.js"
 
 const API = "https://api.github.com"
 const OAUTH = "https://github.com/login/oauth"
@@ -192,11 +193,14 @@ export class Login extends DurableObject {
   }
 
   async forget() {
+    const user = this.kept?.user
     this.kept = null
     this.tokens = null
     this.jobs.clear()
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
+    // Without an answer the rules go with the last day of this login.
+    if (user) await rulesOf(this.env, user).leave(this.tag).catch(() => {})
   }
 
   async send(path, init) {
