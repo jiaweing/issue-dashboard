@@ -156,7 +156,12 @@ export function Editable({ value, onSave, label, canEdit = true, start = "click"
     }
     // A finger has "Rename" in the menu of the card, and the title of the open issue.
     if ((e.nativeEvent as PointerEvent).pointerType === "touch") return
-    if (e.detail === 2) return begin()
+    if (e.detail === 2) {
+      // The card must not open once more.
+      e.preventDefault()
+      e.stopPropagation()
+      return begin()
+    }
     // The first click may open something over the name, and then the second one lands there.
     const { clientX: x, clientY: y } = e
     const waiting = new AbortController()
@@ -165,7 +170,7 @@ export function Editable({ value, onSave, label, canEdit = true, start = "click"
     addEventListener(
       "click",
       (next) => {
-        if (next.timeStamp === e.timeStamp) return
+        if (next === e.nativeEvent) return
         over()
         if (next.target instanceof Element && next.target.closest("[role=dialog]")) return
         if (next.button === 0 && Math.hypot(next.clientX - x, next.clientY - y) < NEAR) latest.current.begin()
