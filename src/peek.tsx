@@ -4,6 +4,7 @@ import { HoverCard, HoverCardContent } from "@/components/ui/hover-card"
 import { Html } from "@/html"
 import { Tags, useDetail } from "@/issue-panel"
 import { ago, type Issue, type Target } from "@/lib/issues"
+import { Avatar } from "@/tip"
 
 let show: ((card: HTMLElement) => void) | null = null
 let shutBy: Event | null = null
@@ -108,6 +109,7 @@ function Full({ issue, row, repos, onOpen }: { issue: Issue; row: boolean; repos
       )}
       {by && (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Avatar login={by.by} path={by.avatar} size={20} />
           <span className="min-w-0 flex-1 truncate font-medium text-foreground">{by.by}</span>
           {ago(by.at)} ago
         </p>

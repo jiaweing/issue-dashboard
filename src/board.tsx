@@ -17,7 +17,7 @@ import { startMarquee } from "@/lib/marquee"
 import { useHold } from "@/lib/touch"
 import { cn } from "@/lib/utils"
 import { ALT, MOD, usePhone, type View } from "@/lib/view"
-import { Belongs, Owner } from "@/tip"
+import { Avatar, Belongs, Owner } from "@/tip"
 
 const focus = "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 
@@ -161,6 +161,7 @@ export const IssueItem = memo(function IssueItem({ issue, time, note, fresh, lay
             </span>
             {comment && (
               <span data-peek={key} className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                <Avatar login={comment.by} path={comment.avatar} size={14} className="mr-1 inline-block align-[-3px]" />
                 <span className="font-medium text-foreground">{comment.by}</span> {comment.text}
               </span>
             )}
@@ -181,6 +182,7 @@ export const IssueItem = memo(function IssueItem({ issue, time, note, fresh, lay
           {comment && (
             <span data-peek={key} className="space-y-1 text-xs text-muted-foreground">
               <span className="flex items-center gap-1.5">
+                <Avatar login={comment.by} path={comment.avatar} size={16} />
                 <span className="truncate font-medium text-foreground">{comment.by}</span>
                 <span className="shrink-0 tabular-nums">{ago(comment.at)}</span>
               </span>
