@@ -46,7 +46,7 @@ import { HiddenCount, RuleChips } from "@/rule-bar"
 import { choicesOfIssues, choicesOfRepos, RuleMenu } from "@/rule-menu"
 import { draftOf, type Opening, RuleWindow } from "@/rule-window"
 import { ChartsOrTables, Labels, LabelsButton, Periods, StatsOptions } from "@/stats-filters"
-import { Owners, Tips } from "@/tip"
+import { OpenCounts, Owners, Tips } from "@/tip"
 import { NoteText } from "@/writing"
 
 const readStats = () => import("@/stats")
@@ -240,6 +240,7 @@ export default function App() {
   const names = useMemo(() => (state?.repos ?? []).map((r) => r.name).sort((a, b) => short(a).localeCompare(short(b))), [state])
   const known = useMemo(() => new Set(names), [names])
   const owners = useMemo(() => new Map((state?.repos ?? []).flatMap((r) => (r.picture ? [[ownerOf(r.name), r.picture] as const] : []))), [state])
+  const counts = useMemo(() => new Map((state?.repos ?? []).map((r) => [r.name, r.open])), [state])
   // A saved repo that is not on this board must not hide everything.
   const repos = useMemo(() => view.repos.filter((n) => known.has(n)), [view.repos, known])
   const views = useMemo(() => knownViews(saved, known), [saved, known])
@@ -702,412 +703,414 @@ export default function App() {
   return (
     <BoardName value={board}>
       <Owners value={owners}>
-        <div className="mx-auto flex min-h-dvh max-w-[1800px] flex-col gap-3 px-[max(1rem,env(safe-area-inset-left))] pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] lg:h-dvh lg:gap-4 lg:px-6 lg:pt-6 lg:pb-6">
-          {isPhone && (pull > 0 || busy) && (
-            <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-40 flex justify-center pt-[env(safe-area-inset-top)]">
-              <span className="mt-3 flex size-10 items-center justify-center rounded-full bg-popover shadow-md" style={busy ? undefined : { transform: `translateY(${pull * 28 - 28}px) rotate(${pull * 270}deg)`, opacity: pull }}>
-                <LoaderCircleIcon className={cn("size-5", busy && "animate-spin")} />
-              </span>
-            </div>
-          )}
-
-          <header className="flex items-center gap-x-4">
-            <div className="flex min-w-0 items-baseline gap-3 max-sm:gap-2">
-              <h1 className="flex items-baseline gap-2">
-                {start ? (
-                  <span className="text-3xl font-semibold tracking-tight">Issues</span>
-                ) : (
-                  <>
-                    <span className="text-3xl font-semibold tracking-tight tabular-nums">{state ? total : "–"}</span>
-                    <span className={cn("text-sm", can && "max-sm:sr-only")}>open</span>
-                  </>
-                )}
-              </h1>
-              {state && (
-                <span className={cn("flex items-baseline gap-1.5", isTime && "max-sm:hidden")} data-tip={`${sum("opened")} opened today\n${sum("closed")} closed today`}>
-                  <Change n={sum("opened")} />
-                  <Change n={sum("closed")} closed />
-                  <span className="text-xs text-muted-foreground max-sm:hidden">today</span>
+        <OpenCounts value={counts}>
+          <div className="mx-auto flex min-h-dvh max-w-[1800px] flex-col gap-3 px-[max(1rem,env(safe-area-inset-left))] pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] lg:h-dvh lg:gap-4 lg:px-6 lg:pt-6 lg:pb-6">
+            {isPhone && (pull > 0 || busy) && (
+              <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-40 flex justify-center pt-[env(safe-area-inset-top)]">
+                <span className="mt-3 flex size-10 items-center justify-center rounded-full bg-popover shadow-md" style={busy ? undefined : { transform: `translateY(${pull * 28 - 28}px) rotate(${pull * 270}deg)`, opacity: pull }}>
+                  <LoaderCircleIcon className={cn("size-5", busy && "animate-spin")} />
                 </span>
-              )}
-            </div>
-
-            <div className="ml-auto flex shrink-0 items-center gap-2 max-sm:-mr-2 max-sm:gap-0">
-              <Button
-                variant="ghost"
-                className={cn("gap-1.5 px-2 text-xs font-normal max-md:h-11", status.bad && "text-destructive hover:text-destructive")}
-                data-tip={["Refresh", status.why, state?.note].filter(Boolean).join("\n")}
-                onClick={refresh}
-              >
-                <span className={cn("size-1.5 shrink-0 rounded-full", status.bad ? "bg-destructive" : status.text === "Live" ? "bg-open" : "bg-muted-foreground")} />
-                <span role="status" className={cn("max-w-48 truncate", !isTime && "max-sm:sr-only")}>
-                  {status.text}
-                </span>
-              </Button>
-              {phone && <PhoneLink url={phone} />}
-              {!start && (
-                <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Search" data-tip="Search" {...keyHint("commands")} onClick={() => setCommands(true)}>
-                  <SearchIcon />
-                </Button>
-              )}
-              {!start && writable.size > 0 && (
-                <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="New issue" data-tip="New issue" {...keyHint("create")} onClick={() => newIssue()}>
-                  <PlusIcon />
-                </Button>
-              )}
-              <SettingsMenu install={install} board={board} hasFeed={hasFeed} at={settings} onAt={setSettings} onBoard={openBoard} />
-              <AccountMenu onBoard={openBoard} />
-            </div>
-          </header>
-          {/* Fingers get no tooltip. */}
-          {isPhone && !start && status.why && <p className="text-sm text-pretty text-muted-foreground">{status.why}</p>}
-
-          {start ? (
-            <main className="mx-auto w-full max-w-sm flex-1 space-y-6 py-10 md:py-20">
-              <div className="space-y-1">
-                <h2 className="text-xl font-semibold tracking-tight">Every GitHub issue, live</h2>
-                <p className="text-sm text-muted-foreground">{error && board ? `${error}.` : "Open issues, new ones and closed ones across all repos of an account."}</p>
               </div>
-              <BoardForm key={board} board={board} onBoard={openBoard} />
-            </main>
-          ) : (
-            <>
-              {wide && (
-                <div className="flex flex-wrap items-center gap-2">
-                  {hasStats && (
-                    <ToggleGroup type="single" aria-label="Page" className="mr-2" value={onStats ? "stats" : "lists"} onValueChange={(to) => to && pager.to(to === "stats" ? "stats" : "repos")}>
-                      <ToggleGroupItem value="lists">
-                        <Columns3Icon />
-                        Lists
-                      </ToggleGroupItem>
-                      <ToggleGroupItem value="stats">
-                        <ChartColumnIcon />
-                        Stats
-                      </ToggleGroupItem>
-                    </ToggleGroup>
-                  )}
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button variant="ghost" className="max-w-52 min-w-0 font-normal" aria-label="Filter by repo">
-                        <ListFilterIcon />
-                        <span className="truncate">{repos.length === 0 ? "All repos" : repos.length === 1 ? short(repos[0]) : `${repos.length} repos`}</span>
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent align="start" className="w-80 p-1 pt-2">
-                      <Picker names={names} picked={repos} onChange={pickRepos} out={leftOut(rules, WHOLE, "repo")} onOut={leaveRepo} />
-                    </PopoverContent>
-                  </Popover>
-                  {onStats ? (
-                    <>
-                      <LabelsButton choices={choices} set={choose} labels={labels} out={labelsLeftOut(rules, WHOLE)} onOut={leaveLabel} />
-                      <Periods choices={choices} set={choose} small={!roomy} />
-                    </>
-                  ) : (
-                    <Select value={view.kind} onValueChange={(kind) => set({ kind: kind as View["kind"] })}>
-                      <SelectTrigger aria-label="Kind of update">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(KINDS).map(([id, text]) => (
-                          <SelectItem key={id} value={id}>
-                            {text}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                  <Pop
-                    title={onStats ? "Stats options" : "View options"}
-                    align="start"
-                    className="w-80"
-                    trigger={
-                      <Button variant="ghost" className="font-normal">
-                        <SlidersHorizontalIcon />
-                        Options
-                      </Button>
-                    }
-                  >
-                    {onStats ? (
-                      <StatsOptions choices={choices} set={choose} />
-                    ) : (
-                      switches
-                    )}
-                  </Pop>
-                  <Button variant="ghost" className="font-normal" onClick={() => setOpening({ place: WHOLE })}>
-                    <EyeOffIcon />
-                    Rules
-                  </Button>
-                  {searched}
-                  <RuleChips rules={rules} place={WHOLE} onRules={editRules} onEdit={(rule) => setOpening({ place: WHOLE, rule })} className="h-9" />
-                  {(filters > 0 || view.q) && (
-                    <Button variant="ghost" className="text-muted-foreground" onClick={resetFilters}>
-                      Reset
-                    </Button>
-                  )}
-                  <div className="ml-auto flex items-center gap-2">
-                    {!onStats && (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" className="font-normal">
-                            <Columns3Icon />
-                            Panels
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-56">
-                          {[...Object.keys(LISTS), ...layout.panels.filter(repoOf)].map((id) => (
-                            <DropdownMenuCheckboxItem key={id} checked={layout.panels.includes(id)} onCheckedChange={() => togglePanel(id)} onSelect={(e) => e.preventDefault()}>
-                              <span className="truncate">{nameOf(layout, id)}</span>
-                            </DropdownMenuCheckboxItem>
-                          ))}
-                          <DropdownMenuSeparator />
-                          <DropdownMenuSub>
-                            <DropdownMenuSubTrigger inset>Add a repo</DropdownMenuSubTrigger>
-                            <DropdownMenuSubContent className="max-h-80 w-56 overflow-y-auto">
-                              {names
-                                .filter((n) => !layout.panels.includes(`repo:${n}`))
-                                .map((n) => (
-                                  <DropdownMenuItem key={n} onSelect={() => pin([n])}>
-                                    <span className="truncate">{short(n)}</span>
-                                  </DropdownMenuItem>
-                                ))}
-                            </DropdownMenuSubContent>
-                          </DropdownMenuSub>
-                          <DropdownMenuItem inset onSelect={() => setLayout(BOARD)}>
-                            Reset panels
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
-                    {onStats ? <ChartsOrTables choices={choices} set={choose} /> : <Layouts value={view.layout} onPick={(layout) => set({ layout })} />}
-                  </div>
-                </div>
-              )}
+            )}
 
-              {!wide && (
-                <div ref={pager.bar} className="pointer-events-none sticky top-0 z-30 -mx-4 space-y-2 px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-                  <div className={cn(FLOAT, "mx-auto flex max-w-xl items-center gap-1 rounded-full p-1")}>
-                    <Tabs value={page} onValueChange={(p) => pager.to(p as Page)} className="min-w-0 flex-1">
-                      <TabsList className="relative w-full rounded-full bg-transparent p-0 group-data-[orientation=horizontal]/tabs:h-11">
-                        <span
-                          ref={pager.mark}
-                          aria-hidden
-                          className="absolute inset-y-0 left-0 rounded-full bg-foreground/10 transition-transform duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
-                          style={{ ...pager.markStyle, width: `calc(100% / ${pages.length})` }}
-                        />
-                        {pages.map((p) => (
-                          <TabsTrigger key={p} value={p} className="rounded-full capitalize data-[state=active]:bg-transparent group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent">
-                            {p}
-                          </TabsTrigger>
-                        ))}
-                      </TabsList>
-                    </Tabs>
-                    <Pop
-                      title={onStats ? "Filter the stats" : "Filter and view"}
-                      open={filtering}
-                      onOpenChange={setFiltering}
-                      className="w-88"
-                      action={
-                        <Button variant="ghost" className="h-11" disabled={!filters} onClick={resetFilters}>
-                          Reset
+            <header className="flex items-center gap-x-4">
+              <div className="flex min-w-0 items-baseline gap-3 max-sm:gap-2">
+                <h1 className="flex items-baseline gap-2">
+                  {start ? (
+                    <span className="text-3xl font-semibold tracking-tight">Issues</span>
+                  ) : (
+                    <>
+                      <span className="text-3xl font-semibold tracking-tight tabular-nums">{state ? total : "–"}</span>
+                      <span className={cn("text-sm", can && "max-sm:sr-only")}>open</span>
+                    </>
+                  )}
+                </h1>
+                {state && (
+                  <span className={cn("flex items-baseline gap-1.5", isTime && "max-sm:hidden")} data-tip={`${sum("opened")} opened today\n${sum("closed")} closed today`}>
+                    <Change n={sum("opened")} />
+                    <Change n={sum("closed")} closed />
+                    <span className="text-xs text-muted-foreground max-sm:hidden">today</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="ml-auto flex shrink-0 items-center gap-2 max-sm:-mr-2 max-sm:gap-0">
+                <Button
+                  variant="ghost"
+                  className={cn("gap-1.5 px-2 text-xs font-normal max-md:h-11", status.bad && "text-destructive hover:text-destructive")}
+                  data-tip={["Refresh", status.why, state?.note].filter(Boolean).join("\n")}
+                  onClick={refresh}
+                >
+                  <span className={cn("size-1.5 shrink-0 rounded-full", status.bad ? "bg-destructive" : status.text === "Live" ? "bg-open" : "bg-muted-foreground")} />
+                  <span role="status" className={cn("max-w-48 truncate", !isTime && "max-sm:sr-only")}>
+                    {status.text}
+                  </span>
+                </Button>
+                {phone && <PhoneLink url={phone} />}
+                {!start && (
+                  <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Search" data-tip="Search" {...keyHint("commands")} onClick={() => setCommands(true)}>
+                    <SearchIcon />
+                  </Button>
+                )}
+                {!start && writable.size > 0 && (
+                  <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="New issue" data-tip="New issue" {...keyHint("create")} onClick={() => newIssue()}>
+                    <PlusIcon />
+                  </Button>
+                )}
+                <SettingsMenu install={install} board={board} hasFeed={hasFeed} at={settings} onAt={setSettings} onBoard={openBoard} />
+                <AccountMenu onBoard={openBoard} />
+              </div>
+            </header>
+            {/* Fingers get no tooltip. */}
+            {isPhone && !start && status.why && <p className="text-sm text-pretty text-muted-foreground">{status.why}</p>}
+
+            {start ? (
+              <main className="mx-auto w-full max-w-sm flex-1 space-y-6 py-10 md:py-20">
+                <div className="space-y-1">
+                  <h2 className="text-xl font-semibold tracking-tight">Every GitHub issue, live</h2>
+                  <p className="text-sm text-muted-foreground">{error && board ? `${error}.` : "Open issues, new ones and closed ones across all repos of an account."}</p>
+                </div>
+                <BoardForm key={board} board={board} onBoard={openBoard} />
+              </main>
+            ) : (
+              <>
+                {wide && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {hasStats && (
+                      <ToggleGroup type="single" aria-label="Page" className="mr-2" value={onStats ? "stats" : "lists"} onValueChange={(to) => to && pager.to(to === "stats" ? "stats" : "repos")}>
+                        <ToggleGroupItem value="lists">
+                          <Columns3Icon />
+                          Lists
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="stats">
+                          <ChartColumnIcon />
+                          Stats
+                        </ToggleGroupItem>
+                      </ToggleGroup>
+                    )}
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button variant="ghost" className="max-w-52 min-w-0 font-normal" aria-label="Filter by repo">
+                          <ListFilterIcon />
+                          <span className="truncate">{repos.length === 0 ? "All repos" : repos.length === 1 ? short(repos[0]) : `${repos.length} repos`}</span>
                         </Button>
-                      }
+                      </PopoverTrigger>
+                      <PopoverContent align="start" className="w-80 p-1 pt-2">
+                        <Picker names={names} picked={repos} onChange={pickRepos} out={leftOut(rules, WHOLE, "repo")} onOut={leaveRepo} />
+                      </PopoverContent>
+                    </Popover>
+                    {onStats ? (
+                      <>
+                        <LabelsButton choices={choices} set={choose} labels={labels} out={labelsLeftOut(rules, WHOLE)} onOut={leaveLabel} />
+                        <Periods choices={choices} set={choose} small={!roomy} />
+                      </>
+                    ) : (
+                      <Select value={view.kind} onValueChange={(kind) => set({ kind: kind as View["kind"] })}>
+                        <SelectTrigger aria-label="Kind of update">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(KINDS).map(([id, text]) => (
+                            <SelectItem key={id} value={id}>
+                              {text}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                    <Pop
+                      title={onStats ? "Stats options" : "View options"}
+                      align="start"
+                      className="w-80"
                       trigger={
-                        <Button variant="ghost" size="icon" className="relative size-11 rounded-full" aria-label={filters ? `Filter, ${filters} on` : "Filter"}>
+                        <Button variant="ghost" className="font-normal">
                           <SlidersHorizontalIcon />
-                          {filters > 0 && <Badge className="absolute top-0.5 right-0.5 h-4 min-w-4 px-1 text-[10px] tabular-nums">{filters}</Badge>}
+                          Options
                         </Button>
                       }
                     >
                       {onStats ? (
-                        <>
-                          <ChartsOrTables choices={choices} set={choose} className="w-full [&>*]:flex-1" />
-                          <StatsOptions choices={choices} set={choose} />
-                          <div>
-                            <p className="text-xs font-medium text-muted-foreground">Labels</p>
-                            <Labels choices={choices} set={choose} labels={labels} out={labelsLeftOut(rules, WHOLE)} onOut={leaveLabel} className="-mx-3 w-[calc(100%+1.5rem)]" />
-                          </div>
-                        </>
+                        <StatsOptions choices={choices} set={choose} />
                       ) : (
-                        <>
-                          <Layouts value={view.layout} onPick={(layout) => set({ layout })} className="h-11 w-full [&>*]:flex-1" />
-                          {switches}
-                          <Pick title="Updates" options={KINDS} value={view.kind} onPick={(kind) => set({ kind })} />
-                        </>
+                        switches
                       )}
-                      <More
-                        text="Rules"
-                        onClick={() => {
-                          setFiltering(false)
-                          setOpening({ place: WHOLE })
-                        }}
-                      >
-                        {rulesIn(rules, WHOLE).length || "None"}
-                      </More>
-                      <div>
-                        <p className="text-xs font-medium text-muted-foreground">Repos</p>
-                        <Picker names={names} picked={repos} onChange={pickRepos} out={leftOut(rules, WHOLE, "repo")} onOut={leaveRepo} className="-mx-3 w-[calc(100%+1.5rem)]" />
-                      </div>
                     </Pop>
-                  </div>
-                  {((repos.length > 0 && page !== "repos") || view.q) && (
-                    <div className="mx-auto flex max-w-xl flex-wrap gap-2">
-                      {searched}
-                      {repos.length > 0 && page !== "repos" && (
-                        <Button variant="ghost" className={CHIP} aria-label="Show all repos" onClick={() => pickRepos([])}>
-                          <span className="truncate">{repos.length === 1 ? short(repos[0]) : `${repos.length} repos`}</span>
-                          <XIcon />
-                        </Button>
+                    <Button variant="ghost" className="font-normal" onClick={() => setOpening({ place: WHOLE })}>
+                      <EyeOffIcon />
+                      Rules
+                    </Button>
+                    {searched}
+                    <RuleChips rules={rules} place={WHOLE} onRules={editRules} onEdit={(rule) => setOpening({ place: WHOLE, rule })} className="h-9" />
+                    {(filters > 0 || view.q) && (
+                      <Button variant="ghost" className="text-muted-foreground" onClick={resetFilters}>
+                        Reset
+                      </Button>
+                    )}
+                    <div className="ml-auto flex items-center gap-2">
+                      {!onStats && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" className="font-normal">
+                              <Columns3Icon />
+                              Panels
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-56">
+                            {[...Object.keys(LISTS), ...layout.panels.filter(repoOf)].map((id) => (
+                              <DropdownMenuCheckboxItem key={id} checked={layout.panels.includes(id)} onCheckedChange={() => togglePanel(id)} onSelect={(e) => e.preventDefault()}>
+                                <span className="truncate">{nameOf(layout, id)}</span>
+                              </DropdownMenuCheckboxItem>
+                            ))}
+                            <DropdownMenuSeparator />
+                            <DropdownMenuSub>
+                              <DropdownMenuSubTrigger inset>Add a repo</DropdownMenuSubTrigger>
+                              <DropdownMenuSubContent className="max-h-80 w-56 overflow-y-auto">
+                                {names
+                                  .filter((n) => !layout.panels.includes(`repo:${n}`))
+                                  .map((n) => (
+                                    <DropdownMenuItem key={n} onSelect={() => pin([n])}>
+                                      <span className="truncate">{short(n)}</span>
+                                    </DropdownMenuItem>
+                                  ))}
+                              </DropdownMenuSubContent>
+                            </DropdownMenuSub>
+                            <DropdownMenuItem inset onSelect={() => setLayout(BOARD)}>
+                              Reset panels
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       )}
+                      {onStats ? <ChartsOrTables choices={choices} set={choose} /> : <Layouts value={view.layout} onPick={(layout) => set({ layout })} />}
                     </div>
+                  </div>
+                )}
+
+                {!wide && (
+                  <div ref={pager.bar} className="pointer-events-none sticky top-0 z-30 -mx-4 space-y-2 px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+                    <div className={cn(FLOAT, "mx-auto flex max-w-xl items-center gap-1 rounded-full p-1")}>
+                      <Tabs value={page} onValueChange={(p) => pager.to(p as Page)} className="min-w-0 flex-1">
+                        <TabsList className="relative w-full rounded-full bg-transparent p-0 group-data-[orientation=horizontal]/tabs:h-11">
+                          <span
+                            ref={pager.mark}
+                            aria-hidden
+                            className="absolute inset-y-0 left-0 rounded-full bg-foreground/10 transition-transform duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+                            style={{ ...pager.markStyle, width: `calc(100% / ${pages.length})` }}
+                          />
+                          {pages.map((p) => (
+                            <TabsTrigger key={p} value={p} className="rounded-full capitalize data-[state=active]:bg-transparent group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent">
+                              {p}
+                            </TabsTrigger>
+                          ))}
+                        </TabsList>
+                      </Tabs>
+                      <Pop
+                        title={onStats ? "Filter the stats" : "Filter and view"}
+                        open={filtering}
+                        onOpenChange={setFiltering}
+                        className="w-88"
+                        action={
+                          <Button variant="ghost" className="h-11" disabled={!filters} onClick={resetFilters}>
+                            Reset
+                          </Button>
+                        }
+                        trigger={
+                          <Button variant="ghost" size="icon" className="relative size-11 rounded-full" aria-label={filters ? `Filter, ${filters} on` : "Filter"}>
+                            <SlidersHorizontalIcon />
+                            {filters > 0 && <Badge className="absolute top-0.5 right-0.5 h-4 min-w-4 px-1 text-[10px] tabular-nums">{filters}</Badge>}
+                          </Button>
+                        }
+                      >
+                        {onStats ? (
+                          <>
+                            <ChartsOrTables choices={choices} set={choose} className="w-full [&>*]:flex-1" />
+                            <StatsOptions choices={choices} set={choose} />
+                            <div>
+                              <p className="text-xs font-medium text-muted-foreground">Labels</p>
+                              <Labels choices={choices} set={choose} labels={labels} out={labelsLeftOut(rules, WHOLE)} onOut={leaveLabel} className="-mx-3 w-[calc(100%+1.5rem)]" />
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <Layouts value={view.layout} onPick={(layout) => set({ layout })} className="h-11 w-full [&>*]:flex-1" />
+                            {switches}
+                            <Pick title="Updates" options={KINDS} value={view.kind} onPick={(kind) => set({ kind })} />
+                          </>
+                        )}
+                        <More
+                          text="Rules"
+                          onClick={() => {
+                            setFiltering(false)
+                            setOpening({ place: WHOLE })
+                          }}
+                        >
+                          {rulesIn(rules, WHOLE).length || "None"}
+                        </More>
+                        <div>
+                          <p className="text-xs font-medium text-muted-foreground">Repos</p>
+                          <Picker names={names} picked={repos} onChange={pickRepos} out={leftOut(rules, WHOLE, "repo")} onOut={leaveRepo} className="-mx-3 w-[calc(100%+1.5rem)]" />
+                        </div>
+                      </Pop>
+                    </div>
+                    {((repos.length > 0 && page !== "repos") || view.q) && (
+                      <div className="mx-auto flex max-w-xl flex-wrap gap-2">
+                        {searched}
+                        {repos.length > 0 && page !== "repos" && (
+                          <Button variant="ghost" className={CHIP} aria-label="Show all repos" onClick={() => pickRepos([])}>
+                            <span className="truncate">{repos.length === 1 ? short(repos[0]) : `${repos.length} repos`}</span>
+                            <XIcon />
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <Pictures>
+                  <main className={cn("min-h-0 flex-1", wide && onStats ? "-mx-2 overflow-y-auto px-2 pb-2" : wide ? "overflow-clip [overflow-clip-margin:4px] [&>div]:h-full [&>div>div]:h-full [&_[skullet-ghost]]:h-full [&_[skullet-loading]]:h-full" : "-mx-4 touch-pan-y touch-pinch-zoom overflow-x-clip px-2")} {...pager.swipe}>
+                    {wide && onStats ? (
+                      stats
+                    ) : wide ? (
+                      <Skeleton data={state} sample={sample} label="Loading issues">
+                        {(data) => {
+                          const found = foundIn(data)
+                          return (
+                            <Panels board={layout} panels={shownPanels} onBoard={setLayout} countOf={(panel) => countOf(panel, found)} tools={(panel) => tools(panel, found)} onPress={press}>
+                              {(panel) => (
+                                <>
+                                  {find(panel)}
+                                  {ruleBar(panel, found)}
+                                  {list(panel, found)}
+                                </>
+                              )}
+                            </Panels>
+                          )
+                        }}
+                      </Skeleton>
+                    ) : (
+                      <div ref={pager.track} className="relative">
+                        {pager.panes.map((pane) => (
+                          <div key={pane.page} {...pane.props} onPointerDown={(e) => pane.page !== "stats" && press(e, pane.page)}>
+                            {pane.page === "stats" ? (
+                              stats
+                            ) : (
+                              <Skeleton data={state} sample={sample} label="Loading issues">
+                                {(data) => {
+                                  const found = foundIn(data)
+                                  const n = countOf(pane.page, found)
+                                  return (
+                                    <>
+                                      <div className="flex h-11 items-center gap-2 pl-3 text-xs text-muted-foreground md:pr-1">
+                                        <span className="shrink-0 tabular-nums">
+                                          {n} {pane.page === "repos" ? (n === 1 ? "repo" : "repos") : n === 1 ? "issue" : "issues"}
+                                        </span>
+                                        {tools(pane.page, found)}
+                                      </div>
+                                      {find(pane.page)}
+                                      {ruleBar(pane.page, found)}
+                                      {list(pane.page, found)}
+                                    </>
+                                  )
+                                }}
+                              </Skeleton>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </main>
+                  <Peek find={(key) => everyIssue.get(key)} repos={known} onOpen={(to) => openIssue(to)} />
+                </Pictures>
+              </>
+            )}
+
+            {(pickedIssues.length > 0 || note) && (
+              <div className="pointer-events-none fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 flex justify-center">
+                <div className="pointer-events-auto flex items-center gap-1 rounded-xl bg-popover p-1.5 pl-4 text-sm shadow-lg ring-1 ring-foreground/5" role="status">
+                  {note ? (
+                    <NoteText />
+                  ) : (
+                    <>
+                      <span className="mr-2 whitespace-nowrap tabular-nums">
+                        {pickedIssues.length}
+                        <span className={cn(canChange && "max-sm:sr-only")}> selected</span>
+                      </span>
+                      {canChange &&
+                        [
+                          ...(pickedIssues.some((i) => i.state === "OPEN") ? [{ text: "Close", key: "state" as const, Icon: CircleCheckIcon, run: () => openWindow({ what: "close", issues: pickedIssues, then: () => setPicked([]) }) }] : []),
+                          { text: "Labels", key: "labels" as const, Icon: TagIcon, run: () => openWindow({ what: "labels", issues: pickedIssues }) },
+                          { text: "Assign", key: "assign" as const, Icon: UserPlusIcon, run: () => openWindow({ what: "people", issues: pickedIssues }) },
+                        ].map(({ text, key, Icon, run }) => (
+                          <Button key={text} variant="ghost" className="max-sm:size-11 max-sm:px-0 max-md:h-11" aria-label={text} data-tip={text} {...keyHint(key)} onClick={run}>
+                            <Icon />
+                            <span className="max-sm:hidden">{text}</span>
+                          </Button>
+                        ))}
+                      <Button variant="ghost" className={cn("max-md:h-11", canChange && "max-sm:size-11 max-sm:px-0")} aria-label="Copy links" onClick={() => copy(linksOf(pickedIssues))}>
+                        <LinkIcon />
+                        <span className={cn(canChange && "max-sm:hidden")}>Links</span>
+                      </Button>
+                      <Button variant="ghost" className={cn("max-md:h-11", canChange && "max-sm:hidden")} onClick={() => copy(linesOf(pickedIssues))} data-tip="Copy titles and links" {...keyHint("copy")}>
+                        <CopyIcon />
+                        List
+                      </Button>
+                      <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Clear selection" data-tip="Clear" {...keyHint("back")} onClick={() => setPicked([])}>
+                        <XIcon />
+                      </Button>
+                    </>
                   )}
                 </div>
-              )}
-
-              <Pictures>
-                <main className={cn("min-h-0 flex-1", wide && onStats ? "-mx-2 overflow-y-auto px-2 pb-2" : wide ? "overflow-clip [overflow-clip-margin:4px] [&>div]:h-full [&>div>div]:h-full [&_[skullet-ghost]]:h-full [&_[skullet-loading]]:h-full" : "-mx-4 touch-pan-y touch-pinch-zoom overflow-x-clip px-2")} {...pager.swipe}>
-                  {wide && onStats ? (
-                    stats
-                  ) : wide ? (
-                    <Skeleton data={state} sample={sample} label="Loading issues">
-                      {(data) => {
-                        const found = foundIn(data)
-                        return (
-                          <Panels board={layout} panels={shownPanels} onBoard={setLayout} countOf={(panel) => countOf(panel, found)} tools={(panel) => tools(panel, found)} onPress={press}>
-                            {(panel) => (
-                              <>
-                                {find(panel)}
-                                {ruleBar(panel, found)}
-                                {list(panel, found)}
-                              </>
-                            )}
-                          </Panels>
-                        )
-                      }}
-                    </Skeleton>
-                  ) : (
-                    <div ref={pager.track} className="relative">
-                      {pager.panes.map((pane) => (
-                        <div key={pane.page} {...pane.props} onPointerDown={(e) => pane.page !== "stats" && press(e, pane.page)}>
-                          {pane.page === "stats" ? (
-                            stats
-                          ) : (
-                            <Skeleton data={state} sample={sample} label="Loading issues">
-                              {(data) => {
-                                const found = foundIn(data)
-                                const n = countOf(pane.page, found)
-                                return (
-                                  <>
-                                    <div className="flex h-11 items-center gap-2 pl-3 text-xs text-muted-foreground md:pr-1">
-                                      <span className="shrink-0 tabular-nums">
-                                        {n} {pane.page === "repos" ? (n === 1 ? "repo" : "repos") : n === 1 ? "issue" : "issues"}
-                                      </span>
-                                      {tools(pane.page, found)}
-                                    </div>
-                                    {find(pane.page)}
-                                    {ruleBar(pane.page, found)}
-                                    {list(pane.page, found)}
-                                  </>
-                                )
-                              }}
-                            </Skeleton>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </main>
-                <Peek find={(key) => everyIssue.get(key)} repos={known} onOpen={(to) => openIssue(to)} />
-              </Pictures>
-            </>
-          )}
-
-          {(pickedIssues.length > 0 || note) && (
-            <div className="pointer-events-none fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 flex justify-center">
-              <div className="pointer-events-auto flex items-center gap-1 rounded-xl bg-popover p-1.5 pl-4 text-sm shadow-lg ring-1 ring-foreground/5" role="status">
-                {note ? (
-                  <NoteText />
-                ) : (
-                  <>
-                    <span className="mr-2 whitespace-nowrap tabular-nums">
-                      {pickedIssues.length}
-                      <span className={cn(canChange && "max-sm:sr-only")}> selected</span>
-                    </span>
-                    {canChange &&
-                      [
-                        ...(pickedIssues.some((i) => i.state === "OPEN") ? [{ text: "Close", key: "state" as const, Icon: CircleCheckIcon, run: () => openWindow({ what: "close", issues: pickedIssues, then: () => setPicked([]) }) }] : []),
-                        { text: "Labels", key: "labels" as const, Icon: TagIcon, run: () => openWindow({ what: "labels", issues: pickedIssues }) },
-                        { text: "Assign", key: "assign" as const, Icon: UserPlusIcon, run: () => openWindow({ what: "people", issues: pickedIssues }) },
-                      ].map(({ text, key, Icon, run }) => (
-                        <Button key={text} variant="ghost" className="max-sm:size-11 max-sm:px-0 max-md:h-11" aria-label={text} data-tip={text} {...keyHint(key)} onClick={run}>
-                          <Icon />
-                          <span className="max-sm:hidden">{text}</span>
-                        </Button>
-                      ))}
-                    <Button variant="ghost" className={cn("max-md:h-11", canChange && "max-sm:size-11 max-sm:px-0")} aria-label="Copy links" onClick={() => copy(linksOf(pickedIssues))}>
-                      <LinkIcon />
-                      <span className={cn(canChange && "max-sm:hidden")}>Links</span>
-                    </Button>
-                    <Button variant="ghost" className={cn("max-md:h-11", canChange && "max-sm:hidden")} onClick={() => copy(linesOf(pickedIssues))} data-tip="Copy titles and links" {...keyHint("copy")}>
-                      <CopyIcon />
-                      List
-                    </Button>
-                    <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Clear selection" data-tip="Clear" {...keyHint("back")} onClick={() => setPicked([])}>
-                      <XIcon />
-                    </Button>
-                  </>
-                )}
               </div>
-            </div>
-          )}
+            )}
 
-          <CommandMenu
-            open={commands}
-            onOpenChange={setCommands}
-            data={state}
-            view={{ ...view, repos }}
-            sort={(views.repos ?? PLAIN).repoSort}
-            onSort={(repoSort) => setPanel("repos", { repoSort })}
-            panels={layout.panels}
-            set={set}
-            onIssue={(to) => openIssue(to)}
-            onRepo={(name) => {
-              pickRepos([name])
-              if (!wide && !onStats) pager.to("updates")
-            }}
-            onPanel={togglePanel}
-            onResetPanels={() => setLayout(BOARD)}
-            onResetFilters={() => {
-              resetFilters()
-              if (!onStats) setSaved((all) => Object.fromEntries(Object.entries(all).map(([panel, v]) => [panel, { ...v, ...UNFILTERED }])))
-            }}
-            onBoards={() => setSettings({ open: true, accounts: true })}
-            other={hasStats ? (onStats ? "Lists" : "Stats") : null}
-            onOther={() => pager.to(onStats ? "repos" : "stats")}
-            onClearFresh={() => clearFresh()}
-            about={pickedIssues.length ? pickedIssues : shownIssue ? [shownIssue] : []}
-            onNew={() => newIssue()}
-            onKeys={() => setHelping(true)}
-          />
-          <IssuePanel
-            target={target}
-            issue={shownIssue}
-            repos={known}
-            prev={before}
-            next={after}
-            onStep={(to) => openIssue(to, from, true)}
-            onOpen={(to) => openIssue(to)}
-            onLabel={(issue, label, to) => renameLabel(issue.repo, label, to, everyIssue.has(keyOf(issue)) ? [...everyIssue.values()] : [issue, ...everyIssue.values()], (old, now) => carryLabel(issue.repo, old, now))}
-            onClose={closeIssue}
-            mineRef={mine}
-            replyTo={replyTo}
-            onReply={() => setReplyTo("")}
-            onGone={backToLists}
-          />
-          <RuleWindow at={opening} onAt={setOpening} rules={rules} onRules={editRules} layout={layout} repos={state?.repos ?? []} issues={[...everyIssue.values()]} path={pathFor(board, "repos")} />
-          <ChangeWindow listed={[...everyIssue.values()]} onOpen={(to) => openIssue(to)} />
-          <KeyWindow open={helping} onOpenChange={setHelping} />
-          <Tips />
-        </div>
+            <CommandMenu
+              open={commands}
+              onOpenChange={setCommands}
+              data={state}
+              view={{ ...view, repos }}
+              sort={(views.repos ?? PLAIN).repoSort}
+              onSort={(repoSort) => setPanel("repos", { repoSort })}
+              panels={layout.panels}
+              set={set}
+              onIssue={(to) => openIssue(to)}
+              onRepo={(name) => {
+                pickRepos([name])
+                if (!wide && !onStats) pager.to("updates")
+              }}
+              onPanel={togglePanel}
+              onResetPanels={() => setLayout(BOARD)}
+              onResetFilters={() => {
+                resetFilters()
+                if (!onStats) setSaved((all) => Object.fromEntries(Object.entries(all).map(([panel, v]) => [panel, { ...v, ...UNFILTERED }])))
+              }}
+              onBoards={() => setSettings({ open: true, accounts: true })}
+              other={hasStats ? (onStats ? "Lists" : "Stats") : null}
+              onOther={() => pager.to(onStats ? "repos" : "stats")}
+              onClearFresh={() => clearFresh()}
+              about={pickedIssues.length ? pickedIssues : shownIssue ? [shownIssue] : []}
+              onNew={() => newIssue()}
+              onKeys={() => setHelping(true)}
+            />
+            <IssuePanel
+              target={target}
+              issue={shownIssue}
+              repos={known}
+              prev={before}
+              next={after}
+              onStep={(to) => openIssue(to, from, true)}
+              onOpen={(to) => openIssue(to)}
+              onLabel={(issue, label, to) => renameLabel(issue.repo, label, to, everyIssue.has(keyOf(issue)) ? [...everyIssue.values()] : [issue, ...everyIssue.values()], (old, now) => carryLabel(issue.repo, old, now))}
+              onClose={closeIssue}
+              mineRef={mine}
+              replyTo={replyTo}
+              onReply={() => setReplyTo("")}
+              onGone={backToLists}
+            />
+            <RuleWindow at={opening} onAt={setOpening} rules={rules} onRules={editRules} layout={layout} repos={state?.repos ?? []} issues={[...everyIssue.values()]} path={pathFor(board, "repos")} />
+            <ChangeWindow listed={[...everyIssue.values()]} onOpen={(to) => openIssue(to)} />
+            <KeyWindow open={helping} onOpenChange={setHelping} />
+            <Tips />
+          </div>
+        </OpenCounts>
       </Owners>
     </BoardName>
   )

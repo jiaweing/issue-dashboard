@@ -13,6 +13,9 @@ type Login = { can: boolean; me: Me | null; manage: string }
 const KEPT = "issues-me"
 // The board that the front page opens.
 export const START = "issues-board"
+// What somebody picked and searched last, for each account.
+export const MEMORY = "issues-memory"
+export const LAST_REPO = "issues-new-repo"
 const NOBODY: Login = { can: false, me: null, manage: "" }
 
 function kept(): Login {
@@ -39,6 +42,7 @@ const listen = (tell: () => void) => {
 }
 export const useLogin = () => useSyncExternalStore(listen, () => login)
 export const isLoggedIn = () => !!login.me
+export const loginNow = () => login.me?.login ?? ""
 export const tagNow = () => login.me?.tag ?? ""
 export const canLogin = () => login.can
 
@@ -48,7 +52,7 @@ addEventListener("storage", (e) => e.key === KEPT && put(kept()))
 function clean(tag?: string) {
   forgetRepos()
   forgetRules()
-  for (const key of Object.keys(localStorage)) if (key.startsWith("issues-last")) localStorage.removeItem(key)
+  for (const key of Object.keys(localStorage)) if (key.startsWith("issues-last") || key.startsWith(`${MEMORY}:`) || key === LAST_REPO) localStorage.removeItem(key)
   for (const key of Object.keys(sessionStorage)) if (key.startsWith("issues-draft:")) sessionStorage.removeItem(key)
   // The server forgets its jobs together with the login. Sent again, they would run twice.
   try {

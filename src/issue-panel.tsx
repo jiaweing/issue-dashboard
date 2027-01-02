@@ -10,6 +10,7 @@ import { Editable, startEditing } from "@/editable"
 import { Html } from "@/html"
 import { setTitle, useActions } from "@/lib/actions"
 import { keyHint } from "@/lib/keys"
+import { memory } from "@/lib/memory"
 import { ago, type Detail, type Issue, keyOf, short, type Tag, type Target } from "@/lib/issues"
 import { readDetail } from "@/lib/source"
 import { useSwipe } from "@/lib/touch"
@@ -218,6 +219,11 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   })
 
   const ready = !!detail
+  // Also one that is in none of the lists, with the name to show it by.
+  const [openKey, openTitle] = [target && keyOf(target), issue?.title ?? detail?.title]
+  useEffect(() => {
+    if (openKey && openTitle) memory.add("issue", { id: openKey, text: openTitle })
+  }, [openKey, openTitle])
   useEffect(() => {
     if (!replyTo || !target || !ready || replyTo !== keyOf(target)) return
     // The skeleton has a box too, which goes away with the focus. So it tries until the real one has it.

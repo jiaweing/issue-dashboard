@@ -9,6 +9,8 @@ import { Input } from "@/components/ui/input"
 import { type Asking, ask, closeIssues, createIssue, deleteComment, draftOf, openWindow, type Options, readOptions, readTemplates, type Reason, rerun, type Run, setDraft, setLabels, setPeople, useActions, useDraft } from "@/lib/actions"
 import { ago, type Issue, short, type Target } from "@/lib/issues"
 import { type KeyId, keyHint } from "@/lib/keys"
+import { LAST_REPO } from "@/lib/login"
+import { memory } from "@/lib/memory"
 import { isStroke } from "@/lib/shortcuts"
 import { readTemplate, type Template } from "@/lib/templates"
 import { cn } from "@/lib/utils"
@@ -173,8 +175,8 @@ const Failed = ({ text, onRetry }: { text: string; onRetry: () => void }) => (
 
 const sampleOptions: Options = { labels: ["bug", "documentation", "enhancement", "question"].map((name) => ({ name, color: "888888" })), people: ["someone", "somebody", "another"] }
 
-type OptionsPickerProps = { what: "labels" | "people"; from: ReturnType<typeof useOptions>; picked: string[]; onChange: (names: string[]) => void; noteOf?: (name: string) => string }
-function OptionsPicker({ what, from: { options, failed, retry }, picked, onChange, noteOf = () => "" }: OptionsPickerProps) {
+type OptionsPickerProps = { what: "labels" | "people"; from: ReturnType<typeof useOptions>; picked: string[]; onChange: (names: string[]) => void; noteOf?: (name: string) => string; single?: boolean }
+function OptionsPicker({ what, from: { options, failed, retry }, picked, onChange, noteOf = () => "", single }: OptionsPickerProps) {
   if (failed) return <Failed text={failed} onRetry={retry} />
   return (
     <Skeleton data={options} sample={sampleOptions} label="Loading">
@@ -184,6 +186,7 @@ function OptionsPicker({ what, from: { options, failed, retry }, picked, onChang
           picked={picked}
           onChange={onChange}
           all={false}
+          single={single}
           // The sample that shows while it loads takes no focus.
           key={o === options ? "real" : "sample"}
           autoFocus={o === options}
@@ -251,7 +254,7 @@ function ChooseOne({ kind, issues }: { kind: "priority" | "type"; issues: Issue[
           {issues.every((i) => i.repo === issues[0].repo) ? short(issues[0].repo) : "One of these repos"} has no labels that begin with “{kind}:”.
         </p>
       ) : (
-        <OptionsPicker what="labels" from={{ ...from, options: from.options && { ...from.options, labels: labels! } }} picked={same} onChange={choose} />
+        <OptionsPicker what="labels" from={{ ...from, options: from.options && { ...from.options, labels: labels! } }} picked={same} onChange={choose} single />
       )}
     </Frame>
   )
@@ -279,7 +282,6 @@ function Delete({ target, comment }: { target: Target; comment: number }) {
   )
 }
 
-const LAST_REPO = "issues-new-repo"
 // An issue that was begun goes on where it was.
 export const lastRepo = () => ((draftOf("new title") || draftOf("new body")) && draftOf("new repo")) || (localStorage.getItem(LAST_REPO) ?? "")
 const NEW = ["new title", "new body", "new repo", "new labels", "new people"]
@@ -348,6 +350,7 @@ function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => 
     setBusy(false)
     if (!number) return
     localStorage.setItem(LAST_REPO, repo)
+    memory.add("repo", { id: repo })
     for (const draft of NEW) setDraft(draft, "")
     shut()
     onOpen({ repo, number })
@@ -360,6 +363,8 @@ function Create({ repo: first, onOpen }: { repo: string; onOpen: (t: Target) => 
           names={names}
           picked={repo ? [repo] : []}
           all={false}
+          single
+          autoFocus
           className="-mx-3 w-[calc(100%+1.5rem)]"
           onChange={(next) => {
             const to = next.at(-1) ?? repo

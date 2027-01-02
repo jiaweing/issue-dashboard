@@ -5,19 +5,25 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu"
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
+import { ForgetButton, Marked, PickerSection, PinButton, RowButton, sectionsOf } from "@/components/ui/picker-list"
 import { Editable, startEditing } from "@/editable"
 import { Tags } from "@/issue-panel"
 import { closeIssues, openWindow, type Reason, reopenIssues, setTitle, useActions, useMayWrite } from "@/lib/actions"
 import { countLink } from "@/lib/count"
 import { ago, type Issue, isPlainClick, keyOf, ownerOf, pathOf, type Repo, short } from "@/lib/issues"
-import { find } from "@/lib/find"
-import { type KeyId, keyHint, textOfKey } from "@/lib/keys"
+import { type KeyId, keyHint, KEYS, textOfKey } from "@/lib/keys"
+import { memory, useRemembered } from "@/lib/memory"
 import { useSettings } from "@/lib/settings"
+import { isStroke } from "@/lib/shortcuts"
 import { startMarquee } from "@/lib/marquee"
 import { useHold } from "@/lib/touch"
 import { cn } from "@/lib/utils"
 import { ALT, MOD, usePhone, type View } from "@/lib/view"
+<<<<<<< Updated upstream
 import { Avatar, Belongs, Owner } from "@/tip"
+=======
+import { Belongs, OpenCounts, Owner } from "@/tip"
+>>>>>>> Stashed changes
 
 const focus = "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 
@@ -555,12 +561,15 @@ type PickerProps = {
   onChange: (names: string[]) => void
   what?: string
   textOf?: (name: string) => string
+  // Also the heading of its group.
   noteOf?: (name: string) => string
   colorOf?: (name: string) => string | undefined
   // Of the account that the name belongs to.
   pictures?: boolean
   // Off where picking everything makes no sense.
   all?: boolean
+  // For one choice that closes the list.
+  single?: boolean
   // What a rule leaves out. Alt and a click leaves one out, or takes it back in.
   out?: string[]
   onOut?: (name: string) => void
@@ -568,18 +577,49 @@ type PickerProps = {
   autoFocus?: boolean
   className?: string
 }
+// A shorter list shows everything at once anyway.
+const LONG = 6
+const NONE: { recent: string[]; pinned: string[] } = { recent: [], pinned: [] }
 // A filter for repos, labels or people, in the popover on wide screens and in the filter drawer on phones.
-export function Picker({ names, picked, onChange, what = "repo", textOf = short, noteOf = ownerOf, colorOf, pictures = what === "repo", all: hasAll = true, out = [], onOut, autoFocus = false, className }: PickerProps) {
+export function Picker({ names, picked, onChange, what = "repo", textOf = short, noteOf = ownerOf, colorOf, pictures = what === "repo", all: hasAll = true, single = false, out = [], onOut, autoFocus = false, className }: PickerProps) {
   const [q, setQ] = useState("")
   const shift = useRef(false)
   const alt = useRef(false)
   const anchor = useRef("")
-  const shown = find(names, q, (n) => ({ name: textOf(n), more: [n, noteOf(n)] })).map((f) => f.one)
+  const counts = use(OpenCounts)
+  const remembered = useRemembered(what)
+  const isLong = names.length >= LONG
+  const { recent, pinned } = isLong ? remembered : NONE
+  const sections = sectionsOf({
+    all: names,
+    text: q,
+    idOf: (n) => n,
+    wordsOf: (n) => ({ name: textOf(n), more: [n, noteOf(n)] }),
+    groupOf: isLong ? noteOf : undefined,
+    recent,
+    pinned,
+    tie: what === "repo" ? (a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) : undefined,
+  })
+  const shown = sections.flatMap((s) => s.rows.map((r) => r.one))
   const free = shown.filter((n) => !out.includes(n))
   const everything = free.length > 0 && free.every((n) => picked.includes(n))
   const all = () => onChange(everything ? picked.filter((n) => !shown.includes(n)) : [...new Set([...picked, ...free])])
   // A marked row is for the keyboard. On a phone it would only scroll the drawer down to itself.
   const isPhone = usePhone()
+  function choose(n: string) {
+    if (onOut && (alt.current || out.includes(n))) return onOut(n)
+    if (!picked.includes(n)) memory.add(what, { id: n })
+    if (hasAll && shift.current && anchor.current) onChange([...new Set([...picked, ...between(free, anchor.current, n)])])
+    else onChange(toggled(picked, n))
+    anchor.current = n
+  }
+  const everyRow = hasAll && (
+    <CommandItem value=" all" onSelect={all} data-tip="Select all" {...keyHint("pickAll")} className="max-md:min-h-11">
+      <Checkbox tabIndex={-1} aria-hidden checked={everything || (shown.some((n) => picked.includes(n)) && "indeterminate")} className="pointer-events-none" />
+      All
+      {picked.length > 0 && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{picked.length} selected</span>}
+    </CommandItem>
+  )
   return (
     <Command
       shouldFilter={false}
@@ -592,7 +632,16 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
       onKeyDownCapture={(e) => {
         shift.current = e.shiftKey
         alt.current = e.altKey
+        const active = e.currentTarget.querySelector<HTMLElement>("[data-name][data-selected=true]")?.dataset.name
+        if (active && isLong && isStroke(e.nativeEvent, KEYS.pin.keys[0])) {
+          e.preventDefault()
+          return memory.pin(what, { id: active })
+        }
         // With text in the field, the keys belong to the text.
+        if (active && !q && recent.includes(active) && isStroke(e.nativeEvent, KEYS.forget.keys[0])) {
+          e.preventDefault()
+          return memory.remove(what, active)
+        }
         if (!hasAll || e.key.toLowerCase() !== "a" || !(e.ctrlKey || e.metaKey) || (q && !e.shiftKey)) return
         e.preventDefault()
         all()
@@ -601,54 +650,51 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
       <CommandInput autoFocus={autoFocus && !isPhone} placeholder={`Search ${what}s`} aria-label={`Search ${what}s`} value={q} onValueChange={setQ} />
       <CommandList className="max-md:max-h-none max-md:overflow-visible">
         <CommandEmpty>Nothing found.</CommandEmpty>
-        {shown.length > 0 && (
-          <CommandGroup onPointerDown={(e) => hasAll && startMarquee(e, picked, onChange, true)}>
-            {hasAll && (
-              <CommandItem value=" all" onSelect={all} data-tip="Select all" {...keyHint("pickAll")} className="max-md:min-h-11">
-                <Checkbox tabIndex={-1} aria-hidden checked={everything || (shown.some((n) => picked.includes(n)) && "indeterminate")} className="pointer-events-none" />
-                All
-                {picked.length > 0 && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{picked.length} selected</span>}
-              </CommandItem>
-            )}
-            {shown.map((n) => (
-              <CommandItem
-                key={n}
-                value={n}
-                // Dragging over the rows picks those with a key.
-                data-key={out.includes(n) ? undefined : n}
-                data-out={out.includes(n) ? n : undefined}
-                className="select-none max-md:min-h-11"
-                onSelect={() => {
-                  if (onOut && (alt.current || out.includes(n))) return onOut(n)
-                  if (hasAll && shift.current && anchor.current) onChange([...new Set([...picked, ...between(free, anchor.current, n)])])
-                  else onChange(toggled(picked, n))
-                  anchor.current = n
-                }}
-              >
-                {out.includes(n) ? <BanIcon aria-label="Left out" className="size-4 text-destructive!" /> : <Checkbox tabIndex={-1} aria-hidden checked={picked.includes(n)} className="pointer-events-none" />}
-                {pictures && <Owner repo={n} size={20} />}
-                {colorOf && <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: `#${colorOf(n)}` }} />}
-                <span className={cn("min-w-0 truncate", out.includes(n) && "text-muted-foreground line-through")}>{textOf(n)}</span>
-                <span className="ml-auto max-w-24 shrink-0 truncate text-xs text-muted-foreground">{noteOf(n)}</span>
-                {/* A finger has no Alt key. */}
-                {isPhone && onOut && !out.includes(n) && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="-my-1.5 -mr-2 size-11 shrink-0 text-muted-foreground"
-                    aria-label={`Leave out ${textOf(n)}`}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onOut(n)
-                    }}
+        <div onPointerDown={(e) => hasAll && startMarquee(e, picked, onChange, true)}>
+          {/* Enter takes the first hit, so it comes after them in a search. */}
+          {shown.length > 0 && !q.trim() && hasAll && <CommandGroup className={sections.length > 1 ? undefined : "pb-0"}>{everyRow}</CommandGroup>}
+          {sections.map(({ id, heading, rows }, at) => (
+            <PickerSection key={id} heading={heading} className={!at && !heading && hasAll && !q.trim() ? "pt-0" : undefined} onClear={id === "recent" ? () => memory.clear(what) : undefined}>
+              {rows.map(({ one: n, marks }) => {
+                const isOut = out.includes(n)
+                const isPicked = picked.includes(n)
+                const isPinned = pinned.includes(n)
+                const text = textOf(n)
+                return (
+                  <CommandItem
+                    key={n}
+                    value={n}
+                    data-name={n}
+                    // Dragging over the rows picks those with a key.
+                    data-key={isOut ? undefined : n}
+                    data-out={isOut ? n : undefined}
+                    className="select-none max-md:min-h-11"
+                    onSelect={() => choose(n)}
                   >
-                    <BanIcon />
-                  </Button>
-                )}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        )}
+                    {isOut ? <BanIcon aria-label="Left out" className="size-4 text-destructive!" /> : !single && <Checkbox tabIndex={-1} aria-hidden checked={isPicked} className="pointer-events-none" />}
+                    {pictures && <Owner repo={n} size={20} />}
+                    {colorOf && <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: `#${colorOf(n)}` }} />}
+                    <span className={cn("min-w-0 truncate", isOut && "text-muted-foreground line-through")}>
+                      <Marked text={text} marks={marks} />
+                    </span>
+                    {single && isPicked && <CheckIcon aria-label="Picked" />}
+                    <span className="ml-auto max-w-24 shrink-0 truncate text-xs text-muted-foreground">{heading === noteOf(n) ? "" : noteOf(n)}</span>
+                    {/* A phone has room for two. */}
+                    {isLong && (!isPhone || !onOut || isPinned) && <PinButton name={text} pinned={isPinned} {...keyHint("pin")} onClick={() => memory.pin(what, { id: n })} />}
+                    {id === "recent" && <ForgetButton name={text} {...keyHint("forget")} onClick={() => memory.remove(what, n)} />}
+                    {/* A finger has no Alt key. */}
+                    {isPhone && onOut && !isOut && (
+                      <RowButton aria-label={`Leave out ${text}`} onClick={() => onOut(n)}>
+                        <BanIcon />
+                      </RowButton>
+                    )}
+                  </CommandItem>
+                )
+              })}
+            </PickerSection>
+          ))}
+          {shown.length > 0 && q.trim() && hasAll && <CommandGroup className="pt-0">{everyRow}</CommandGroup>}
+        </div>
         {onOut && !isPhone && shown.length > 0 && <p className="px-3 pt-1 pb-2 text-xs text-muted-foreground">{ALT} click leaves one out</p>}
       </CommandList>
     </Command>

@@ -3,6 +3,8 @@ import { ariaOfKeys, type Shortcut, textOfKeys } from "@/lib/shortcuts"
 // Every key of the board. The keys themselves, the tooltips, the menus, Ctrl K and the list behind ? all read this.
 const list = {
   commands: { group: "Find", text: "Search and commands", keys: ["Mod+K"], words: "find palette menu", whileTyping: true },
+  pin: { group: "Find", text: "Pin in a list, or unpin", keys: ["Mod+D"], words: "favorite star keep repo label", isElsewhere: true },
+  forget: { group: "Find", text: "Remove from recent", keys: ["Delete"], words: "forget clear history list", isElsewhere: true },
   find: { group: "Find", text: "Filter this panel", keys: ["/"], words: "search text narrow" },
   help: { group: "Find", text: "All shortcuts", keys: ["?"], words: "help keyboard hotkeys keys" },
   toRepos: { group: "Find", text: "Go to repos", keys: ["G R"], words: "jump page panel repositories" },

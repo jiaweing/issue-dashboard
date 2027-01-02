@@ -88,6 +88,9 @@ export function Avatar({ login, path, size = 20, className }: { login: string | 
 // The organizations and accounts of the repos on this board, with the address of their pictures.
 export const Owners = createContext<ReadonlyMap<string, string>>(new Map())
 
+// How many open issues each repo has. Of two that are found as well, the one with more comes first.
+export const OpenCounts = createContext<ReadonlyMap<string, number>>(new Map())
+
 // The organization or account that a repo belongs to. By the name alone GitHub finds only some of the pictures.
 export function Owner({ repo, size, className }: { repo: string; size?: number; className?: string }) {
   const name = ownerOf(repo)

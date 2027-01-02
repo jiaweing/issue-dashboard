@@ -4,7 +4,8 @@
 export type Words = { name: string; more?: string[] }
 /** From and to of the letters that fit. */
 export type Mark = [from: number, to: number]
-export type Found<T> = { one: T; marks: Mark[] }
+/** `at` is how well it fits: the lower, the better. From `TYPO` on, only something like it was found. */
+export type Found<T> = { one: T; at: number; marks: Mark[] }
 
 const SIGNS = /[-_./:\s]/g
 // One letter stays one letter, so that a place in the folded text is the same place in the text.
@@ -16,7 +17,7 @@ const STARTS = 1
 const CONTAINS = 2
 // The other words in the same order, after every name.
 const MORE = 3
-const TYPO = 6
+export const TYPO = 6
 const NEVER = 9
 
 const rankIn = (text: string, q: string) => {
@@ -62,7 +63,7 @@ function marksIn(text: string, q: string, words: string[]): Mark[] {
  * Equal ones keep the order they came in, or the one of `tie`. With small typing mistakes it is only found when nothing else is.
  */
 export function find<T>(all: readonly T[], text: string, wordsOf: (one: T) => Words, tie?: (a: T, b: T) => number): Found<T>[] {
-  if (!text.trim()) return all.map((one) => ({ one, marks: [] }))
+  if (!text.trim()) return all.map((one) => ({ one, at: EXACT, marks: [] }))
   // Somebody who types only a sign looks for that sign.
   const plain = fold(text).trim() ? fold : lower
   const q = plain(text).trim().replace(/\s+/g, " ")
@@ -82,5 +83,5 @@ export function find<T>(all: readonly T[], text: string, wordsOf: (one: T) => Wo
   }
   let found = rows.map((row) => ({ row, at: rank(row) })).filter((f) => f.at < NEVER)
   if (!found.length) found = rows.filter((r) => words.every((w) => isNear(w, [r.name, ...r.more]))).map((row) => ({ row, at: TYPO }))
-  return found.sort((a, b) => a.at - b.at || (tie?.(a.row.one, b.row.one) ?? 0)).map(({ row }) => ({ one: row.one, marks: marksIn(row.name, q, words) }))
+  return found.sort((a, b) => a.at - b.at || (tie?.(a.row.one, b.row.one) ?? 0)).map(({ row, at }) => ({ one: row.one, at, marks: marksIn(row.name, q, words) }))
 }
