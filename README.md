@@ -20,6 +20,8 @@ Every open issue, update and close across all your GitHub repos on one live page
 - Click repos to filter, or drag over several. Ctrl and Shift work too, and a click on empty space clears. Open any repo as its own panel.
 - Close, reopen, label, assign and rename issues, one or many at once, with an undo after closing. Write comments, open new issues and run failed GitHub Actions again.
 - Drag panels, repos and saved boards into your own order. Resize, rename and close panels. Each one has its own order and filters by state, label, repo and person, and keeps them. List, cards, grid or compact.
+- Hide a repo, a label or a person with a right click, or show only that one, in one panel or on the whole board. The numbers and stats follow. `Alt` and a click in a filter leaves one out.
+- Rules for more than that, in a builder or as text such as `-repo:owner/name label:bug updated:>7d`, with groups and names. Use one in several panels, turn it off for a while, or send it as a link.
 - Stats of every issue: opened and closed, closing rate against the period before, what is stuck, how old it is and how long closing takes. Filter by repo, label and period, sort every column, see charts or tables.
 - Light, dark and full black.
 - Counts visits on issues.jiaweing.com without cookies: the kind of page or link, never a name or a search. Your own copy counts nothing.
@@ -49,6 +51,7 @@ On [issues.jiaweing.com](https://issues.jiaweing.com), **Log in** opens the boar
 - The app may use only issues, Actions, pull requests (read) and the names of repos. It cannot read code.
 - Your browser gets a cookie that scripts cannot read. GitHub's tokens stay sealed on the server, run out after 8 hours and are renewed there.
 - **Log out** ends the token at GitHub too.
+- Your rules are kept on the server for your other devices, and go with your last login. Without a login they stay in your browser.
 
 ## Private repos with a token
 
