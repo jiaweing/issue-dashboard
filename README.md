@@ -56,7 +56,7 @@ Put `dist` on any static host and let unknown addresses open `index.html`. The b
 
 ### On your computer
 
-Shows your private repos through the [GitHub CLI](https://cli.github.com), at `http://localhost:4747`. Needs Node 22.
+Shows your private repos through the [GitHub CLI](https://cli.github.com), at `http://localhost:4747`. Needs Node 22. It starts again by itself after a crash and writes to `server.log`.
 
 ```sh
 gh auth login

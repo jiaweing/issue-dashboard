@@ -70,8 +70,13 @@ async function gql(query, variables = {}, retry = true) {
     await readToken();
     return gql(query, variables, false);
   }
+  const wait = Number(res.headers.get('retry-after')) * 1000;
+  // The page shows the time in the clock of its reader.
+  const limit = () => new Error(`GitHub's limit is reached until ${new Date((wait ? Date.now() + wait : Number(res.headers.get('x-ratelimit-reset')) * 1000) || Date.now() + 60_000).toISOString()}`);
+  if (res.status === 429 || (res.status === 403 && (wait || res.headers.get('x-ratelimit-remaining') === '0'))) throw limit();
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const body = await res.json();
+  if (!body.data && body.errors?.some((e) => /^RATE_LIMIT/.test(e.type))) throw limit();
   if (!body.data) throw new Error(body.errors?.[0]?.message || 'GitHub sent no data');
   return body.data;
 }
@@ -369,6 +374,9 @@ createServer(async (req, res) => {
   if (!body) return res.writeHead(404).end();
   res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
   res.end(body);
+}).on('error', (e) => {
+  log(e.message);
+  process.exit(e.code === 'EADDRINUSE' ? 0 : 1);
 }).listen(PORT, '127.0.0.1', () => {
   console.log(`http://localhost:${PORT}`);
   turn();

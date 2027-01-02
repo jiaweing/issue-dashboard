@@ -5,7 +5,7 @@
   "repository": "github:jiaweing/issue-dashboard",
   "type": "module",
   "engines": { "node": ">=22" },
-  "scripts": { "build": "vite build", "start": "node server.mjs", "typecheck": "tsc --noEmit" },
+  "scripts": { "build": "vite build", "start": "node start.mjs", "typecheck": "tsc --noEmit" },
   "dependencies": {
     "@ramka/react": "0.2.0",
     "class-variance-authority": "0.7.1",

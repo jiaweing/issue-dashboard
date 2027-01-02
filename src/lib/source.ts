@@ -8,6 +8,7 @@ import { type Row, rowsOf } from "@/lib/stats"
 const LAST = "issues-last"
 const OWN_MS = 10_000
 const VISITOR_MS = 30_000
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" })
 
 export const freshKey = (i: Issue, closed?: boolean) => (closed ? `closed ${i.url} ${i.closedAt}` : `${i.url} ${i.updatedAt}`)
 const keysIn = (state: State) =>
@@ -185,22 +186,24 @@ export function useIssues(board: string) {
   const wait = Math.max(Number(speed) * 1000, VISITOR_MS)
   const late = !answer?.at || Date.now() - Date.parse(answer.at) > 45_000 + wait
   const justOpened = Date.now() - shownSince.current < 45_000
-  const status = refreshing
+  // Why the numbers are old, in the reader's own clock.
+  const why = answer?.error?.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/, (iso) => clock.format(new Date(iso)))
+  const status: { text: string; bad: boolean; why?: string } = refreshing
     ? { text: "Updating", bad: false }
     : offline
-      ? { text: "No connection", bad: true }
+      ? { text: "No connection", bad: true, why: "This page can't reach its server. It keeps trying by itself." }
       : limited
-        ? { text: "GitHub limit", bad: false }
+        ? { text: "GitHub limit", bad: false, why: `${why}. The page goes on by itself then.` }
         : !answer
           ? { text: "Connecting", bad: false }
           : answer.error
-            ? { text: board ? answer.error : "GitHub is not answering", bad: true }
+            ? { text: board ? answer.error : /limit/.test(answer.error) ? "GitHub limit" : "GitHub is not answering", bad: true, why: `${why}. It keeps trying by itself.` }
             : speed === "0" && answer.at
               ? { text: `${ago(answer.at)}${ago(answer.at) === "now" ? "" : " ago"}`, bad: false }
               : late
                 ? justOpened
                   ? { text: "Updating", bad: false }
-                  : { text: answer.at ? `${ago(answer.at)} ago` : "No data yet", bad: true }
+                  : { text: answer.at ? `${ago(answer.at)} ago` : "No data yet", bad: true, why: "The computer that reads GitHub for this page has stopped sending numbers. Refreshing can't fix that. The page goes on by itself when the computer is back." }
                 : { text: "Live", bad: false }
   return { state: last?.state ?? null, fresh, clearFresh, status, error: answer?.error ?? null, phone: answer?.phone, h: answer ? (answer.h ?? "") : undefined, hasFeed, refresh }
 }

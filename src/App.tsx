@@ -438,7 +438,7 @@ export default function App() {
             <Button
               variant="ghost"
               className={cn("gap-1.5 px-2 text-xs font-normal max-md:h-11", status.bad && "text-destructive hover:text-destructive")}
-              data-tip={state?.note ? `Refresh\n${state.note}` : "Refresh"}
+              data-tip={["Refresh", status.why, state?.note].filter(Boolean).join("\n")}
               onClick={refresh}
             >
               <span className={cn("size-1.5 shrink-0 rounded-full", status.bad ? "bg-destructive" : status.text === "Live" ? "bg-open" : "bg-muted-foreground")} />
@@ -455,6 +455,8 @@ export default function App() {
             <SettingsMenu install={install} board={board} hasFeed={hasFeed} at={settings} onAt={setSettings} onBoard={openBoard} />
           </div>
         </header>
+        {/* Fingers get no tooltip. */}
+        {isPhone && !start && status.why && <p className="text-sm text-pretty text-muted-foreground">{status.why}</p>}
 
         {start ? (
           <main className="mx-auto w-full max-w-sm flex-1 space-y-6 py-10 md:py-20">
