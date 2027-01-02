@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test"
 
 export const headline = (page: Page) => page.getByRole("heading", { level: 1 })
-// The numbers of the rows that are open, or closed.
+// The numbers of the rows that are open, or closed. The skeleton has rows too, so wait for the ones you want.
 export const rows = (page: Page, panel: string, state: "Open" | "Closed") =>
   page.evaluate(
     ([panel, state]) =>

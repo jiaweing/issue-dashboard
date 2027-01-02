@@ -114,7 +114,7 @@ for (const width of [1440, 390]) {
       await expect(headline(page)).toHaveText("2 latest closes")
       await expect(page).toHaveTitle("2 latest closes")
       await expect.poll(() => rows(page, "updates", "Closed")).toEqual([3, 6])
-      expect(await rows(page, "updates", "Open")).toEqual([])
+      await expect.poll(() => rows(page, "updates", "Open")).toEqual([])
       if (!isPhone) expect(await rows(page, "closed", "Closed")).toEqual([3, 6])
     })
 
