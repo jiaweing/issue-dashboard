@@ -17,6 +17,7 @@ export default defineConfig({
     serviceWorkers: "block",
     // What the live site did, for the issues.
     video: live ? { mode: "on", size: { width: 1440, height: 900 } } : "off",
+    trace: "retain-on-failure",
     // The tests pull a scrollbar, and Playwright hides them.
     launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] },
   },

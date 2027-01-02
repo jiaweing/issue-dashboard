@@ -42,8 +42,11 @@ jobs:
       - if: ${{ !inputs.url }}
         run: bun run build
       # Chrome is part of the runner.
+      # It writes the recordings of the live site.
+      - if: inputs.url
+        run: bunx playwright install ffmpeg
       - run: bun run test
-      - if: ${{ always() && inputs.url }}
+      - if: ${{ failure() || (always() && inputs.url) }}
         uses: actions/upload-artifact@v4
         with:
           name: recordings
