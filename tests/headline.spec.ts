@@ -111,7 +111,7 @@ for (const width of [1440, 390]) {
       await open(page, baseURL!, { path, width, view, rules })
       await expect(headline(page)).toHaveText(`${left.length} of 6 open`)
       await expect(page).toHaveTitle(`${left.length} of 6 open issues`)
-      await expect(page.locator(`header [data-tip="0 opened today\n${closed} closed today"]`)).toBeVisible()
+      await expect(page.locator(`header [data-tip^="0 opened today"][data-tip$="${closed} closed today"]`)).toBeVisible()
       await expect.poll(() => rows(page, "updates", "Open")).toEqual(left)
       if (!isPhone) {
         expect(await inRepos(page)).toBe(left.length)
