@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react"
 import { type Answers, gitHub, type Job, type Question, type Reason, type Result, type Task, work } from "../../actions.mjs"
 import { readToken } from "@/lib/github"
 import { type Issue, keyOf, short, type State, type Tag, type Target } from "@/lib/issues"
-import { forgetLogin, isLoggedIn } from "@/lib/login"
+import { recheck, tagNow } from "@/lib/login"
 
 // Changes on GitHub. On the site's own feed the PC makes them, for devices that may see everything.
 // On the board of a name the server makes them for somebody who is logged in, and this browser for somebody with a token.
@@ -78,13 +78,14 @@ function withToken() {
   return github.go
 }
 
-const byLogin = () => !!board && isLoggedIn()
-const post = async (body: unknown, mine: boolean | undefined) => {
-  const res = await fetch(mine ? "/api/my/do" : "/api/do", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) }).catch(() => null)
-  if (mine && res?.status === 401) forgetLogin()
+// The login that makes the changes of this board, if one does.
+const byLogin = () => (board && tagNow()) || undefined
+const post = async (body: unknown, mine: string | undefined) => {
+  const res = await fetch(mine ? "/api/my/do" : "/api/do", { method: "POST", headers: { "content-type": "application/json", ...(mine && { "x-login": mine }) }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) }).catch(() => null)
+  if (mine && (res?.status === 401 || res?.status === 409)) recheck()
   return res
 }
-const why = (status: number | undefined, mine?: boolean) => (status === 401 ? "You were logged out. Log in again." : mine && status !== 400 && status !== 413 ? "The server is not answering." : status === 403 ? "This device may not change anything here." : status === 400 || status === 413 ? "This is too long or not allowed." : "The computer that feeds this board is not answering.")
+const why = (status: number | undefined, mine?: string) => (status === 401 ? "You were logged out. Log in again." : status === 409 ? "Another login is in use now, so this stopped." : mine && status !== 400 && status !== 413 ? "The server is not answering." : status === 403 ? "This device may not change anything here." : status === 400 || status === 413 ? "This is too long or not allowed." : "The computer that feeds this board is not answering.")
 
 export async function ask<Q extends Question>(question: Q): Promise<Answers[Q["what"]]> {
   const mine = byLogin()
@@ -118,7 +119,7 @@ export function connect(to: string, on: boolean) {
       const [{ me }, repos] = await Promise.all([ask({ what: "me" }), ask({ what: "repos" })])
       if (stopped) return
       put({ me, repos: new Map(repos.map((r) => [r.name, r.isPrivate])) })
-      for (const job of readJobs()) if (!!job.board === !!to && !!job.mine === byLogin()) follow(job)
+      for (const job of readJobs()) if (!!job.board === !!to && job.mine === byLogin()) follow(job)
     } catch {
       if (!stopped) timer = window.setTimeout(read, 60_000)
     }
@@ -131,8 +132,8 @@ export function connect(to: string, on: boolean) {
 }
 
 // A job is kept in this browser until it ends, so it goes on after a refresh.
-// `mine`: the server does it with the login of the visitor.
-type Saved = Job & { board: string; mine?: boolean; at: number }
+// `mine`: the login of the visitor with which the server does it.
+type Saved = Job & { board: string; mine?: string; at: number }
 const JOBS = "issues-jobs"
 const MAX_TASKS = 300
 // The PC and the server know a finished job for two days. An older one could run twice.
@@ -168,7 +169,7 @@ async function runThere(job: Saved, onStep: () => void) {
       onStep()
       continue
     }
-    if (res && ([400, 401, 403, 413].includes(res.status) || (res.status === 503 && !unclear && !job.results.length))) throw new Error(why(res.status, job.mine))
+    if (res && ([400, 401, 403, 409, 413].includes(res.status) || (res.status === 503 && !unclear && !job.results.length))) throw new Error(why(res.status, job.mine))
     if (++unclear > 8) throw new Error("No answer, so it may have happened or not. Look before you try again.")
     await sleep(unclear * 1_000)
   }

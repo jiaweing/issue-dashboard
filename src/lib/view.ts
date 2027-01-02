@@ -92,6 +92,17 @@ export function loadPanelViews(): PanelViews {
 }
 export const savePanelViews = (views: PanelViews) => localStorage.setItem(PANEL_VIEWS, JSON.stringify(views))
 
+// Somebody logged out. The names they picked may be private, and the rest of how the board looks stays.
+export function forgetRepos() {
+  const views = Object.entries(loadPanelViews()).filter(([panel]) => !repoOf(panel))
+  savePanelViews(Object.fromEntries(views.map(([panel, v]) => [panel, { ...PLAIN, repoSort: v.repoSort, sort: v.sort, state: v.state }])))
+  localStorage.setItem("issues-view", JSON.stringify({ ...loadView(), q: "", repos: [] }))
+  const { panels, sizes } = loadBoard()
+  const lists = panels.filter((p) => !repoOf(p))
+  localStorage.setItem("issues-panels", JSON.stringify(lists.length ? { panels: lists, sizes: Object.fromEntries(Object.entries(sizes).filter(([p]) => !repoOf(p))) } : BOARD))
+  localStorage.removeItem("issues-new-repo")
+}
+
 // A saved repo or account that is not on this board must not hide everything.
 export function knownViews(views: PanelViews, repos: Set<string>): PanelViews {
   const owners = new Set([...repos].map(ownerOf))

@@ -9,5 +9,5 @@
   "durable_objects": { "bindings": [{ "name": "BOARD", "class_name": "Board" }, { "name": "LOGIN", "class_name": "Login" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Board"] }, { "tag": "v2", "new_sqlite_classes": ["Login"] }],
   // Log in with GitHub, see the README. OWNER_ID is the number of the GitHub account that sees every repo of this board.
-  "vars": { "GITHUB_APP": "", "GITHUB_CLIENT_ID": "", "OWNER_ID": "33184869" }
+  "vars": { "GITHUB_APP": "issues-dashboard-live", "GITHUB_CLIENT_ID": "Iv23liPmF3PQPHxayrkw", "OWNER_ID": "33184869" }
 }

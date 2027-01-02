@@ -220,7 +220,7 @@ async function answer(req, env) {
     if (url.pathname === "/api/login/done" && req.method === "GET") return finishLogin(req, env)
     if (url.pathname === "/api/me" && req.method === "GET") {
       const { user } = await visitor()
-      const me = user && { login: user.login, picture: user.picture, accounts: user.accounts, owner: isOwner(user) }
+      const me = user && { tag: user.tag, login: user.login, picture: user.picture, accounts: user.accounts, owner: isOwner(user) }
       const manage = env.GITHUB_APP ? `https://github.com/apps/${env.GITHUB_APP}/installations/new` : ""
       return json({ can: true, me: me ?? null, manage }, me && { headers: { "set-cookie": keepCookie(req) } })
     }
@@ -228,6 +228,8 @@ async function answer(req, env) {
       if (!isOurs) return json({ ok: false }, { status: 403 })
       const { user, session } = await visitor()
       if (!user) return json({ ok: false }, { status: 401 })
+      // The page still belongs to an earlier login of this browser.
+      if (req.headers.get("x-login") !== user.tag) return json({ ok: false }, { status: 409 })
       const { wanted, status: refused } = await readWanted(req)
       if (!wanted) return json({ ok: false }, { status: refused })
       const { status, body } = await session.act(wanted)
@@ -243,9 +245,7 @@ async function answer(req, env) {
         if (!QUERIES.includes(query)) return json({ ok: false }, { status: 403 })
         body = JSON.stringify({ query, variables })
       }
-      const who = await visitor()
-      if (!who.user) return json({ ok: false }, { status: 401 })
-      return passOn(path + url.search, who, { accept: req.headers.get("accept"), body })
+      return passOn(path + url.search, visitor, { accept: req.headers.get("accept"), body })
     }
   }
   // Also where nobody can log in: this device forgets the private link.

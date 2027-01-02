@@ -1,6 +1,6 @@
 import { COMMENTS, REPOS } from "../../queries.mjs"
 import type { Detail, Issue, Repo, State, Tag, Target } from "@/lib/issues"
-import { canLogin, forgetLogin, isLoggedIn } from "@/lib/login"
+import { canLogin, isLoggedIn, recheck } from "@/lib/login"
 
 // Reads any account from GitHub, in the browser of the visitor. Only for somebody who is logged in, the questions go through
 // our server, which adds the login. Without a login or a token GitHub allows 60 questions an hour and 10 searches a minute, so the slow parts are asked rarely.
@@ -53,7 +53,7 @@ async function ask(path: string, { accept = "application/vnd.github+json", cache
     return query ? body.data : body
   }
   if (res.status === 401 && mine) {
-    forgetLogin()
+    recheck()
     throw new GitHubError("token", "You were logged out")
   }
   if (res.status === 401) throw new GitHubError("token", "GitHub refused the token")

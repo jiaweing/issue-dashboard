@@ -110,14 +110,15 @@ Works with the Worker above. Visitors can then log in, and you see your whole bo
 
    | Field | Value |
    | --- | --- |
-   | Callback URL | `https://your-address/api/login/done` |
+   | Redirect URI | `https://your-address/api/login/done`, without wildcard matching |
    | Setup URL | `https://your-address/api/login`, with "Redirect on update" |
    | Expire user authorization tokens | On |
    | Webhook | Off |
    | Repository permissions | Issues and Actions: Read and write. Pull requests and Metadata: Read-only. |
+   | Where it can be installed | Any account, or only yours if nobody else logs in |
 
 2. In [`wrangler.jsonc`](wrangler.jsonc), set `GITHUB_APP` to the last part of the app's address (`github.com/apps/...`), `GITHUB_CLIENT_ID` to its client ID and `OWNER_ID` to the `id` on `https://api.github.com/users/your-name`.
-3. Create a client secret on the app's page, then deploy:
+3. Create a client secret under Credentials on the app's page, then deploy:
    ```sh
    bunx wrangler secret put GITHUB_CLIENT_SECRET
    bunx wrangler secret put SESSION_KEY

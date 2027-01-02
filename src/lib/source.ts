@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ago, type Answer, type Detail, type Issue, type State, type Target } from "@/lib/issues"
 import { GitHubError, isKnown, readAccounts, readIssue } from "@/lib/github"
+import { tagNow } from "@/lib/login"
 import { useSettings } from "@/lib/settings"
 import { type Row, rowsOf } from "@/lib/stats"
 
@@ -55,7 +56,8 @@ async function readFeed(v: string): Promise<Answer> {
   return res.json()
 }
 
-export function useIssues(board: string) {
+// `login` is the tag of who is logged in. Another one starts again, so that nothing of the last one is shown or kept.
+export function useIssues(board: string, login: string) {
   const { speed, stay } = useSettings()
   const [last, setLast] = useState<Last | null>(() => readLast(board))
   const [answer, setAnswer] = useState<Omit<Answer, "state" | "v"> | null>(null)
@@ -71,9 +73,10 @@ export function useIssues(board: string) {
   settings.current = { speed, stay }
 
   // Another board starts with what it showed last time.
-  const [of, setOf] = useState(board)
-  if (of !== board) {
-    setOf(board)
+  const now = `${login} ${board}`
+  const [of, setOf] = useState(now)
+  if (of !== now) {
+    setOf(now)
     setLast(readLast(board))
     setAnswer(null)
     setFresh(new Map())
@@ -92,13 +95,13 @@ export function useIssues(board: string) {
     const readNames = board ? readAccounts(board.split("+"), saved?.state ?? null, saved?.at) : null
 
     function showPart(state: State) {
-      if (!stopped) setLast({ board, v: "", state })
+      if (!stopped && tagNow() === login) setLast({ board, v: "", state })
     }
     async function read() {
       closedUntil = 0
       try {
         const next: Answer = readNames ? { at: new Date().toISOString(), error: null, v: "", state: await readNames(known ? undefined : showPart) } : await readFeed(version)
-        if (stopped) return
+        if (stopped || tagNow() !== login) return
         setAnswer(next)
         setOffline(false)
         setLimited(false)
@@ -170,7 +173,7 @@ export function useIssues(board: string) {
       document.removeEventListener("visibilitychange", onShow)
       window.removeEventListener("online", onOnline)
     }
-  }, [board])
+  }, [board, login])
 
   // A faster choice starts now, not after the old wait.
   useEffect(() => void look.current(), [speed])

@@ -71,9 +71,28 @@ async function askTokens(env, body) {
   return { token: found.access_token, until: ends(found.expires_in), renew: found.refresh_token, renewUntil: ends(found.refresh_token_expires_in) }
 }
 
+// Ends a token at GitHub.
+async function endToken(env, token) {
+  const res = await fetch(`${API}/applications/${env.GITHUB_CLIENT_ID}/token`, {
+    method: "DELETE",
+    headers: {
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+      authorization: `Basic ${btoa(`${env.GITHUB_CLIENT_ID}:${env.GITHUB_CLIENT_SECRET}`)}`,
+      "user-agent": "issue-dashboard",
+    },
+    body: JSON.stringify({ access_token: token }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  // 404 and 422: GitHub does not know this token any more.
+  if (![204, 404, 422].includes(res.status)) throw new Error(`GitHub answered ${res.status}`)
+}
+
 export class Login extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
+    // A page sends this along with its changes, so that they never run with a later login of the same browser.
+    this.tag = ctx.id.toString().slice(0, 16)
     this.mine = { at: 0, list: [] } // repos that this account may write to
     this.checked = 0
     this.asked = 0
@@ -83,24 +102,33 @@ export class Login extends DurableObject {
       this.kept = (await ctx.storage.get("login")) ?? null // { user, accounts, tokens (sealed), over }
       this.tokens = this.kept && (await unseal(env, "tokens", this.kept.tokens))
       this.jobs = new Map([...(await ctx.storage.list({ prefix: "job:" })).values()].map((j) => [j.id, j]))
+      for (const j of this.jobs.values()) if (!j.done) this.enders.set(j.id, Promise.withResolvers())
     })
   }
 
-  async keep(change) {
-    const { tokens = this.tokens, ...rest } = change
+  // The change counts at once. Sealing takes a moment, and what was forgotten or replaced meanwhile is not written.
+  async keep({ tokens = this.tokens, ...rest }) {
     this.tokens = tokens
-    this.kept = { ...this.kept, ...rest, tokens: await seal(this.env, "tokens", tokens) }
+    this.kept = { ...this.kept, ...rest }
+    const sealed = await seal(this.env, "tokens", tokens)
+    if (!this.kept || this.tokens !== tokens) return
+    this.kept = { ...this.kept, tokens: sealed }
     await this.ctx.storage.put("login", this.kept)
+  }
+  // Until a renewal is over, nobody knows which token is the last one.
+  async renewed() {
+    while (this.renewing) await this.renewing.catch(() => {})
   }
 
   // The caller already asked GitHub who it is. A login of the same account goes on here, together with its jobs.
   async begin(user, accounts, tokens) {
+    await this.renewed()
     const old = this.tokens
     await this.keep({ user, accounts, tokens, over: false })
     this.checked = Date.now()
     this.mine.at = 0
     await this.plan()
-    if (old) await this.revoke(old).catch(() => {})
+    if (old) await endToken(this.env, old.token).catch(() => {})
   }
 
   isOf(id) {
@@ -117,7 +145,7 @@ export class Login extends DurableObject {
       this.checking ??= this.check().finally(() => (this.checking = null))
       await this.checking
     }
-    return this.kept && !this.kept.over ? { ...this.kept.user, accounts: this.kept.accounts, token: this.tokens.token } : null
+    return this.kept && !this.kept.over ? { ...this.kept.user, accounts: this.kept.accounts, token: this.tokens.token, tag: this.tag } : null
   }
 
   // A renewal works once, so there is only one at a time and its result is kept at once.
@@ -134,29 +162,16 @@ export class Login extends DurableObject {
   }
 
   async check() {
-    const res = await askGitHub("/user", this.tokens.token).catch(() => null)
+    const { tokens } = this
+    const res = await askGitHub("/user", tokens.token).catch(() => null)
+    const user = res?.ok && userOf(await res.json())
+    // The answer is about a token that was replaced meanwhile.
+    if (!this.kept || this.tokens !== tokens) return
     if (res?.status === 401) return this.forget()
-    if (!res?.ok) return
+    if (!user) return
     this.checked = Date.now()
-    const user = userOf(await res.json())
     if (user.id !== this.kept.user.id) return this.forget()
     if (user.login !== this.kept.user.login || user.picture !== this.kept.user.picture) await this.keep({ user })
-  }
-
-  async revoke({ token }) {
-    const res = await fetch(`${API}/applications/${this.env.GITHUB_CLIENT_ID}/token`, {
-      method: "DELETE",
-      headers: {
-        accept: "application/vnd.github+json",
-        "content-type": "application/json",
-        authorization: `Basic ${btoa(`${this.env.GITHUB_CLIENT_ID}:${this.env.GITHUB_CLIENT_SECRET}`)}`,
-        "user-agent": "issue-dashboard",
-      },
-      body: JSON.stringify({ access_token: token }),
-      signal: AbortSignal.timeout(10_000),
-    })
-    // 404 and 422: GitHub does not know this token any more.
-    if (![204, 404, 422].includes(res.status)) throw new Error(`GitHub answered ${res.status}`)
   }
 
   // From here on the session counts for nothing. When GitHub does not answer, the alarm ends the token later.
@@ -164,14 +179,16 @@ export class Login extends DurableObject {
     if (!this.kept) return
     if (!this.tokens) return this.forget()
     await this.keep({ over: true })
+    await this.renewed()
+    if (!this.kept) return
+    const { tokens } = this
     try {
-      await this.revoke(this.tokens)
-      await this.forget()
+      await endToken(this.env, tokens.token)
     } catch {
       // A token that has run out needs no end any more.
-      if (this.tokens.until < Date.now()) await this.forget()
-      else await this.ctx.storage.setAlarm(Date.now() + 60_000)
+      if (tokens.until > Date.now()) return this.ctx.storage.setAlarm(Date.now() + 60_000)
     }
+    if (this.tokens === tokens) await this.forget()
   }
 
   async forget() {
@@ -183,12 +200,14 @@ export class Login extends DurableObject {
   }
 
   async send(path, init) {
-    const me = await this.who()
-    if (!me) throw new Error("logged out")
-    this.asked++
-    const res = await askGitHub(path, me.token, init)
-    if (res.status === 401) this.doubt()
-    return res
+    for (let again = false; ; again = true) {
+      const me = await this.who()
+      if (!me) throw new Error("You were logged out.")
+      this.asked++
+      const res = await askGitHub(path, me.token, init)
+      if (res.status !== 401 || again) return res
+      this.doubt()
+    }
   }
   // GitHub refused the token, so the next question first asks whether it still counts.
   doubt() {
@@ -228,8 +247,8 @@ export class Login extends DurableObject {
     const job = { id, at: Date.now(), tasks, results: [] }
     this.jobs.set(id, job)
     this.enders.set(id, Promise.withResolvers())
-    await this.save(job)
-    await this.ctx.storage.setAlarm(Date.now())
+    // Written together, so that no job waits for an alarm that was never set.
+    await Promise.all([this.save(job), this.ctx.storage.setAlarm(Date.now())])
     return job
   }
   save(job) {
@@ -241,8 +260,9 @@ export class Login extends DurableObject {
     this.asked = 0
     for (const job of this.jobs.values()) {
       if (job.done) continue
-      await work(job, (task) => this.change(task), () => this.save(job), () => this.asked < ASKS_PER_TURN)
+      await work(job, (task) => this.change(task), () => this.save(job), () => !!this.kept && !this.kept.over && this.asked < ASKS_PER_TURN)
       if (!this.kept) return
+      if (this.kept.over) return this.end()
       if (job.results.length < job.tasks.length) return this.ctx.storage.setAlarm(Date.now())
       Object.assign(job, { done: true, tasks: [] })
       await this.save(job)
@@ -260,7 +280,8 @@ export class Login extends DurableObject {
 
   // Nothing stays here after the last day on which the login could be renewed.
   async plan() {
-    if (this.tokens && ![...this.jobs.values()].some((j) => !j.done)) await this.ctx.storage.setAlarm(this.tokens.renewUntil + 60_000)
+    // Somebody who logged out waits for an earlier alarm.
+    if (this.tokens && !this.kept?.over && ![...this.jobs.values()].some((j) => !j.done)) await this.ctx.storage.setAlarm(this.tokens.renewUntil + 60_000)
   }
 }
 
@@ -327,17 +348,22 @@ async function accountsOf(login, token) {
 export async function finishLogin(req, env) {
   const url = new URL(req.url)
   const clear = cookie(COMING, "", 0, "Lax")
-  const failed = (why) => leave(`/#login=${why}`, [clear])
+  let tokens
+  const failed = async (why) => {
+    // A login that came to nothing leaves no token behind.
+    if (tokens) await endToken(env, tokens.token).catch(() => {})
+    return leave(`/#login=${why}`, [clear])
+  }
   const text = cookieOf(req, COMING)
   const coming = text && (await unseal(env, "login", text))
   const [state, code] = ["state", "code"].map((k) => url.searchParams.get(k) ?? "")
   if (!coming || coming.until < Date.now() || !(await same(state, coming.state))) return failed("late")
   if (!code) return failed("stopped")
   try {
-    const tokens = await askTokens(env, { code, redirect_uri: `${url.origin}/api/login/done`, code_verifier: coming.verifier })
-    if (!tokens) return failed("refused")
+    tokens = await askTokens(env, { code, redirect_uri: `${url.origin}/api/login/done`, code_verifier: coming.verifier })
+    if (!tokens) return await failed("refused")
     const res = await askGitHub("/user", tokens.token)
-    if (!res.ok) return failed("refused")
+    if (!res.ok) return await failed("refused")
     const user = userOf(await res.json())
     const accounts = await accountsOf(user.login, tokens.token)
 
@@ -371,10 +397,21 @@ const READS = new RegExp(`^(/users/[\\w-]+(/repos)?|/search/issues|${REPO}/issue
 const SHOWN = ["content-type", "x-ratelimit-remaining", "x-ratelimit-resource", "x-ratelimit-reset", "retry-after"]
 export const mayRead = (path) => READS.test(path)
 
-export async function passOn(path, { user, session }, { accept, body }) {
-  const res = await askGitHub(path, user.token, { method: body ? "POST" : "GET", body, headers: { ...(/^application\/vnd\.github[\w.+-]*$/.test(accept ?? "") && { accept }), ...(body && { "content-type": "application/json" }) } })
-  if (res.status === 401) await session.doubt()
+// `visitor()` says who asks. A token can be renewed while a question is on its way, so a refused one is asked once more.
+// Only a login that is over answers 401, because the page forgets its visitor then.
+export async function passOn(path, visitor, { accept, body }) {
+  const nobody = () => new Response(null, { status: 401, headers: { "cache-control": "no-store" } })
+  const ask = ({ user }) => askGitHub(path, user.token, { method: body ? "POST" : "GET", body, headers: { ...(/^application\/vnd\.github[\w.+-]*$/.test(accept ?? "") && { accept }), ...(body && { "content-type": "application/json" }) } })
+  let who = await visitor()
+  if (!who.user) return nobody()
+  let res = await ask(who)
+  if (res.status === 401) {
+    await who.session.doubt()
+    who = await visitor()
+    if (!who.user) return nobody()
+    res = await ask(who)
+  }
   const headers = new Headers({ "cache-control": "private, no-store" })
   for (const name of SHOWN) if (res.headers.has(name)) headers.set(name, res.headers.get(name))
-  return new Response(res.body, { status: res.status, headers })
+  return new Response(res.body, { status: res.status === 401 ? 502 : res.status, headers })
 }

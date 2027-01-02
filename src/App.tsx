@@ -101,7 +101,8 @@ const typing = (e: KeyboardEvent) => e.target instanceof Element && !!e.target.c
 
 export default function App() {
   const [{ board, page: wanted, target, from }, setRoute] = useState(firstRoute)
-  const { state: read, isMine, fresh, clearFresh, status, error, phone, h, hasFeed, refresh } = useIssues(board)
+  const { can, me } = useLogin()
+  const { state: read, isMine, fresh, clearFresh, status, error, phone, h, hasFeed, refresh } = useIssues(board, me?.tag ?? "")
   const { repos: writable, edits, note } = useActions()
   const hasStats = !board && hasFeed
   const pages = hasStats ? ALL : WITHOUT_STATS
@@ -153,8 +154,7 @@ export default function App() {
     return () => removeEventListener("popstate", back)
   }, [])
   // On the board of a name, the visitor's own login or token decides what may be changed.
-  const { can, me } = useLogin()
-  const who = board ? (me?.login ?? readToken()) : ""
+  const who = board ? (me?.tag ?? readToken()) : ""
   useEffect(() => connect(board, board ? !!who : isMine), [board, who, isMine])
   // Picks belong to the lists they were made in.
   useEffect(() => setPicked([]), [board, page, wide])
