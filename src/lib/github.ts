@@ -161,7 +161,12 @@ export function readAccounts(names: string[], last: State | null, lastAt = 0) {
         const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => search("is:pr is:open", 100, i + 2)))
         return { all: first.total_count, pulls: [first, ...rest].flatMap((part) => part.items) }
       }
-      const [{ all, pulls }] = await Promise.all([readPulls(), ...readNames])
+      // Searches have a limit of their own. The repos are still good without it, and the note says that pull requests are counted.
+      const noPulls = (e: unknown) => {
+        if (e instanceof GitHubError && e.kind === "limit") return { all: 1, pulls: [] as Found[] }
+        throw e
+      }
+      const [{ all, pulls }] = await Promise.all([readPulls().catch(noPulls), ...readNames])
       inexact = all > pulls.length
       if (!inexact) for (const p of pulls) {
         const repo = found.find((r) => r.name === repoOf(p))
