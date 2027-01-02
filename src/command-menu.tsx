@@ -1,10 +1,11 @@
-import { ArrowDownWideNarrowIcon, ChartColumnIcon, CircleCheckIcon, CircleDotIcon, Columns3Icon, FilterIcon, FilterXIcon, HashIcon, ListFilterIcon, MessageSquareIcon, PaintBucketIcon, PlayIcon, PlusIcon, RotateCcwIcon, SearchIcon, SunMoonIcon, TagIcon, UserPlusIcon, UsersIcon } from "lucide-react"
+import { ArrowDownWideNarrowIcon, ChartColumnIcon, CircleCheckIcon, CircleDotIcon, Columns3Icon, FilterIcon, FilterXIcon, HashIcon, KeyboardIcon, ListFilterIcon, MessageSquareIcon, PaintBucketIcon, PlayIcon, PlusIcon, RotateCcwIcon, SearchIcon, ShapesIcon, SignalIcon, SunMoonIcon, TagIcon, UserPlusIcon, UsersIcon } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Drawer, DrawerContent, DrawerTitle, useDrawerScroll } from "@/components/ui/drawer"
 import { openWindow, reopenIssues, useActions } from "@/lib/actions"
 import { type Issue, keyOf, short, type State, type Target } from "@/lib/issues"
+import { type KeyId, KEYS, textOfKey } from "@/lib/keys"
 import { setSettings, THEMES, useSettings } from "@/lib/settings"
 import { KINDS, LAYOUT_ICONS, LAYOUTS, LISTS, type RepoSort, SORTS, usePhone, useWide, type View } from "@/lib/view"
 import { cn } from "@/lib/utils"
@@ -32,8 +33,10 @@ type Props = {
   // The selected issues, or else the open one.
   about: Issue[]
   onNew: () => void
+  onKeys: () => void
 }
-type Action = { id: string; text: string; icon: ReactNode; on?: boolean; run: () => void }
+// `key` brings its shortcut and the other words it is found by.
+type Action = { id: string; text: string; icon: ReactNode; on?: boolean; key?: KeyId; words?: string; run: () => void }
 
 export function CommandMenu({ open, onOpenChange, ...rest }: Props) {
   const phone = usePhone()
@@ -55,8 +58,9 @@ export function CommandMenu({ open, onOpenChange, ...rest }: Props) {
   )
 }
 
-function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel, onResetPanels, onResetFilters, onBoards, onClearFresh, other, onOther, about, onNew, close }: Omit<Props, "open" | "onOpenChange"> & { close: () => void }) {
+function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel, onResetPanels, onResetFilters, onBoards, onClearFresh, other, onOther, about, onNew, onKeys, close }: Omit<Props, "open" | "onOpenChange"> & { close: () => void }) {
   const wide = useWide()
+  const phone = usePhone()
   const settings = useSettings()
   const scroll = useDrawerScroll()
   const [q, setQ] = useState("")
@@ -74,33 +78,36 @@ function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel,
     ...(canChange
       ? [
           isOpen
-            ? { id: "close", text: `Close ${which}`, icon: <CircleCheckIcon />, run: () => openWindow({ what: "close", issues: about }) }
-            : { id: "reopen", text: `Reopen ${which}`, icon: <CircleDotIcon />, run: () => void reopenIssues(about) },
-          { id: "labels", text: `Labels of ${which}`, icon: <TagIcon />, run: () => openWindow({ what: "labels", issues: about }) },
-          { id: "people", text: `Assign ${which}`, icon: <UserPlusIcon />, run: () => openWindow({ what: "people", issues: about }) },
+            ? { id: "close", key: "state" as const, text: `Close ${which}`, icon: <CircleCheckIcon />, run: () => openWindow({ what: "close", issues: about }) }
+            : { id: "reopen", key: "state" as const, text: `Reopen ${which}`, icon: <CircleDotIcon />, run: () => void reopenIssues(about) },
+          { id: "labels", key: "labels" as const, text: `Labels of ${which}`, icon: <TagIcon />, run: () => openWindow({ what: "labels", issues: about }) },
+          { id: "priority", key: "priority" as const, text: `Priority of ${which}`, icon: <SignalIcon />, run: () => openWindow({ what: "labels", issues: about, only: "priority" }) },
+          { id: "type", key: "type" as const, text: `Type of ${which}`, icon: <ShapesIcon />, run: () => openWindow({ what: "labels", issues: about, only: "type" }) },
+          { id: "people", key: "assign" as const, text: `Assign ${which}`, icon: <UserPlusIcon />, run: () => openWindow({ what: "people", issues: about }) },
         ]
       : []),
-    ...(writable.size ? [{ id: "new", text: "New issue", icon: <PlusIcon />, run: onNew }] : []),
-    ...(other ? [{ id: "other", text: `Go to ${other.toLowerCase()}`, icon: other === "Stats" ? <ChartColumnIcon /> : <Columns3Icon />, run: onOther }] : []),
+    ...(writable.size ? [{ id: "new", key: "create" as const, text: "New issue", icon: <PlusIcon />, run: onNew }] : []),
+    ...(other ? [{ id: "other", key: other === "Stats" ? ("toStats" as const) : ("toRepos" as const), text: `Go to ${other.toLowerCase()}`, icon: other === "Stats" ? <ChartColumnIcon /> : <Columns3Icon />, run: onOther }] : []),
     ...(Object.keys(LAYOUTS) as View["layout"][]).map((id) => {
       const Icon = LAYOUT_ICONS[id]
-      return { id, text: `View as ${LAYOUTS[id].toLowerCase()}`, icon: <Icon />, on: view.layout === id, run: () => set({ layout: id }) }
+      return { id, words: "layout", text: `View as ${LAYOUTS[id].toLowerCase()}`, icon: <Icon />, on: view.layout === id, run: () => set({ layout: id }) }
     }),
-    { id: "comments", text: view.comments ? "Hide latest comments" : "Show latest comments", icon: <MessageSquareIcon />, run: () => set({ comments: !view.comments }) },
+    { id: "comments", words: "replies answers", text: view.comments ? "Hide latest comments" : "Show latest comments", icon: <MessageSquareIcon />, run: () => set({ comments: !view.comments }) },
     { id: "open", text: view.hasOpen ? "Show repos without open issues" : "Only repos with open issues", icon: <ListFilterIcon />, run: () => set({ hasOpen: !view.hasOpen }) },
     { id: "today", text: view.today ? "Show changes from every day" : "Only changed today", icon: <ListFilterIcon />, run: () => set({ today: !view.today }) },
-    { id: "boards", text: "Switch account", icon: <UsersIcon />, run: onBoards },
-    { id: "fresh", text: "Clear highlights", icon: <PaintBucketIcon />, run: onClearFresh },
-    { id: "filters", text: "Reset all filters", icon: <FilterXIcon />, run: onResetFilters },
+    { id: "boards", words: "board organization user login", text: "Switch account", icon: <UsersIcon />, run: onBoards },
+    { id: "fresh", words: "colour new mark read", text: "Clear highlights", icon: <PaintBucketIcon />, run: onClearFresh },
+    { id: "keys", key: "help", text: "Keyboard shortcuts", icon: <KeyboardIcon />, run: onKeys },
+    { id: "filters", words: "clear remove everything", text: "Reset all filters", icon: <FilterXIcon />, run: onResetFilters },
     ...(wide
       ? [
           ...Object.entries(LISTS).map(([id, text]) => ({ id: `panel ${id}`, text: `${panels.includes(id) ? "Close" : "Add"} panel: ${text}`, icon: <Columns3Icon />, run: () => onPanel(id) })),
           { id: "panels", text: "Reset panels", icon: <RotateCcwIcon />, run: onResetPanels },
         ]
       : []),
-    ...(Object.keys(SORTS) as RepoSort[]).map((id) => ({ id: `sort ${id}`, text: `Sort repos: ${SORTS[id]}`, icon: <ArrowDownWideNarrowIcon />, on: sort === id, run: () => onSort(id) })),
+    ...(Object.keys(SORTS) as RepoSort[]).map((id) => ({ id: `sort ${id}`, words: "order", text: `Sort repos: ${SORTS[id]}`, icon: <ArrowDownWideNarrowIcon />, on: sort === id, run: () => onSort(id) })),
     ...(Object.keys(KINDS) as View["kind"][]).map((id) => ({ id: `kind ${id}`, text: KINDS[id], icon: <FilterIcon />, on: view.kind === id, run: () => set({ kind: id }) })),
-    ...(Object.keys(THEMES) as (keyof typeof THEMES)[]).map((id) => ({ id: `theme ${id}`, text: `Theme: ${THEMES[id]}`, icon: <SunMoonIcon />, on: settings.theme === id, run: () => setSettings({ theme: id }) })),
+    ...(Object.keys(THEMES) as (keyof typeof THEMES)[]).map((id) => ({ id: `theme ${id}`, words: "colour mode appearance look", text: `Theme: ${THEMES[id]}`, icon: <SunMoonIcon />, on: settings.theme === id, run: () => setSettings({ theme: id }) })),
   ]
 
   // One for every repo would fill the list, so they show up for the filtered repos and for what is typed.
@@ -119,7 +126,7 @@ function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel,
       })
     : (data?.updates.slice(0, 5) ?? [])
   const repos = (data?.repos ?? []).filter((r) => has(r.name)).slice(0, words.length ? 8 : 5)
-  const shownActions = actions.filter((a) => has(a.text))
+  const shownActions = actions.filter((a) => has(a.text, a.words, a.key && KEYS[a.key].words))
 
   // A typed number opens that issue, also when it is not in the lists. Other words name the repo.
   const number = Number(words.map((w) => /^#?(\d+)$/.exec(w)?.[1]).find(Boolean) ?? 0)
@@ -188,6 +195,7 @@ function Body({ data, view, sort, onSort, panels, set, onIssue, onRepo, onPanel,
                 {a.icon}
                 {a.text}
                 {a.on && <CommandShortcut className="tracking-normal">On</CommandShortcut>}
+                {a.key && !phone && <CommandShortcut className="tracking-normal">{textOfKey(a.key)}</CommandShortcut>}
               </CommandItem>
             ))}
           </CommandGroup>

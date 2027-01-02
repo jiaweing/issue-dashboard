@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { addComment, ask, closeIssues, editComment, openWindow, reopenIssues, say, setDraft, useActions, useDraft } from "@/lib/actions"
 import { type Issue, keyOf, type Target } from "@/lib/issues"
+import { keyHint } from "@/lib/keys"
 import { cn } from "@/lib/utils"
-import { MOD } from "@/lib/view"
 
 // What the last change came to, with the way back if there is one.
 export function NoteText({ className }: { className?: string }) {
@@ -36,25 +36,25 @@ export function IssueButtons({ issue, onTitle }: { issue: Issue; onTitle: () => 
   return (
     <div className="-mx-3 flex flex-wrap">
       {issue.state === "OPEN" ? (
-        <Button variant="ghost" className={small} onClick={() => openWindow({ what: "close", issues })}>
+        <Button variant="ghost" className={small} data-tip="Close" {...keyHint("state")} onClick={() => openWindow({ what: "close", issues })}>
           <CircleCheckIcon />
           Close
         </Button>
       ) : (
-        <Button variant="ghost" className={small} onClick={() => reopenIssues(issues)}>
+        <Button variant="ghost" className={small} data-tip="Reopen" {...keyHint("state")} onClick={() => reopenIssues(issues)}>
           <CircleDotIcon />
           Reopen
         </Button>
       )}
-      <Button variant="ghost" className={small} onClick={() => openWindow({ what: "labels", issues })}>
+      <Button variant="ghost" className={small} data-tip="Labels" {...keyHint("labels")} onClick={() => openWindow({ what: "labels", issues })}>
         <TagIcon />
         Labels
       </Button>
-      <Button variant="ghost" className={small} onClick={() => openWindow({ what: "people", issues })}>
+      <Button variant="ghost" className={small} data-tip="Assign" {...keyHint("assign")} onClick={() => openWindow({ what: "people", issues })}>
         <UserPlusIcon />
         Assign
       </Button>
-      <Button variant="ghost" className={small} onClick={onTitle}>
+      <Button variant="ghost" className={small} data-tip="Rename" {...keyHint("rename")} onClick={onTitle}>
         <PencilIcon />
         Edit title
       </Button>
@@ -80,7 +80,7 @@ export function CommentBox({ issue }: { issue: Issue }) {
       <Textarea aria-label="Comment" placeholder="Write a comment" maxLength={65_000} disabled={busy} value={text} onChange={(e) => setDraft(key, e.target.value)} onKeyDown={onSend(send)} />
       {!empty && (
         <div className="flex flex-wrap gap-2">
-          <Button className="max-md:h-11" disabled={busy} data-tip="Send" data-keys={`${MOD} Enter`} onClick={send}>
+          <Button className="max-md:h-11" disabled={busy} data-tip="Send" {...keyHint("send")} onClick={send}>
             {busy ? "Sending" : "Comment"}
           </Button>
           <div className="flex">

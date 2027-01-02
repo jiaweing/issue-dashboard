@@ -10,6 +10,7 @@ import { Tags } from "@/issue-panel"
 import { closeIssues, openWindow, type Reason, reopenIssues, setTitle, useActions, useMayWrite } from "@/lib/actions"
 import { countLink } from "@/lib/count"
 import { ago, type Issue, isPlainClick, keyOf, ownerOf, pathOf, type Repo, short } from "@/lib/issues"
+import { type KeyId, keyHint, textOfKey } from "@/lib/keys"
 import { useSettings } from "@/lib/settings"
 import { startMarquee } from "@/lib/marquee"
 import { useHold } from "@/lib/touch"
@@ -208,7 +209,7 @@ export function usePicks(picked: string[], setPicked: (keys: string[]) => void, 
     const keys = between(keysIn(list), from || key, key)
     setPicked(add ? [...new Set([...picked, ...keys])] : keys)
   }
-  return {
+  const on = {
     // Without this, Shift and a click mark the text between the rows.
     onMouseDown(e: MouseEvent<HTMLElement>) {
       if (!e.shiftKey) return
@@ -232,13 +233,7 @@ export function usePicks(picked: string[], setPicked: (keys: string[]) => void, 
     onKeyDown(e: KeyboardEvent<HTMLElement>) {
       const row = rowOf(e)
       if (!row || e.altKey) return
-      if (e.key === "F2" && startEditing(row)) return e.preventDefault()
       const key = row.dataset.key!
-      if (e.key === " " && row.tagName === "A") {
-        e.preventDefault()
-        anchor.current = key
-        return setPicked(toggled(picked, key))
-      }
       const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-key]")]
       const at = rows.indexOf(row)
       const across = Math.max(1, rows.findIndex((r) => r.offsetTop !== rows[0].offsetTop))
@@ -251,6 +246,14 @@ export function usePicks(picked: string[], setPicked: (keys: string[]) => void, 
       anchor.current ||= key
       range(e.currentTarget, next.dataset.key!, false)
     },
+  }
+  return {
+    on,
+    pick(row: HTMLElement) {
+      anchor.current = row.dataset.key!
+      setPicked(toggled(picked, anchor.current))
+    },
+    pickTo: (row: HTMLElement) => range(row.closest("[data-list]")!, row.dataset.key!, true),
   }
 }
 
@@ -283,6 +286,7 @@ export function Item({ onSelect, children }: { onSelect: () => void; children: R
 }
 export const Gap = () => (use(InDrawer) ? <div className="h-2" /> : <ContextMenuSeparator />)
 const Keys = ({ children }: { children: ReactNode }) => (use(InDrawer) ? null : <ContextMenuShortcut>{children}</ContextMenuShortcut>)
+const Hint = ({ id }: { id: KeyId }) => <Keys>{textOfKey(id)}</Keys>
 
 // The rows of one panel, with the menu that they share. It opens with a right click, or by holding a row.
 export function Rows({ kind, panel, picks, menu, className, children }: RowsProps) {
@@ -318,7 +322,7 @@ export function Rows({ kind, panel, picks, menu, className, children }: RowsProp
             mark(row)
           }}
         >
-          <div data-list={kind} data-panel={panel} className={cn("[-webkit-touch-callout:none]", className)} {...picks} {...hold}>
+          <div data-list={kind} data-panel={panel} className={cn("[-webkit-touch-callout:none] [&_[data-key]]:scroll-my-2 max-lg:[&_[data-key]]:scroll-mt-24", className)} {...picks.on} {...hold}>
             {children}
           </div>
         </ContextMenuTrigger>
@@ -337,7 +341,7 @@ export function Rows({ kind, panel, picks, menu, className, children }: RowsProp
     </>
   )
 }
-const visit = (url: string) => {
+export const visit = (url: string) => {
   countLink(url)
   window.open(url, "_blank", "noopener")
 }
@@ -437,16 +441,18 @@ function Changes({ issues, onClosed, onRename }: { issues: Issue[]; onClosed: ()
         <Item onSelect={onRename}>
           <PencilIcon />
           Rename
-          <Keys>F2</Keys>
+          <Hint id="rename" />
         </Item>
       )}
       <Item onSelect={() => openWindow({ what: "labels", issues })}>
         <TagIcon />
         Labels
+        <Hint id="labels" />
       </Item>
       <Item onSelect={() => openWindow({ what: "people", issues })}>
         <UserPlusIcon />
         Assign
+        <Hint id="assign" />
       </Item>
     </>
   )
@@ -477,7 +483,7 @@ export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, on
         <Item onSelect={() => onCopy(linesOf(issues))}>
           <CopyIcon />
           Copy as list
-          <Keys>{MOD} C</Keys>
+          <Hint id="copy" />
         </Item>
         <Item onSelect={() => onToggle(issue)}>
           <SquareCheckIcon />
@@ -493,6 +499,7 @@ export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, on
       <Item onSelect={() => onOpen(issue)}>
         <PanelRightOpenIcon />
         Open
+        <Hint id="open" />
       </Item>
       <Item onSelect={() => visit(pathOf(issue))}>
         <SquareArrowOutUpRightIcon />
@@ -501,13 +508,14 @@ export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, on
       <Item onSelect={() => visit(issue.url)}>
         <ExternalLinkIcon />
         Open on GitHub
+        <Hint id="github" />
       </Item>
       <Changes issues={issues} onClosed={onClosed} onRename={() => startEditing(document.querySelector("[data-menu]"))} />
       <Gap />
       <Item onSelect={() => onToggle(issue)}>
         <SquareCheckIcon />
         {isPicked ? "Unselect" : "Select"}
-        <Keys>{MOD} click</Keys>
+        <Hint id="pick" />
       </Item>
       <Item onSelect={() => onOnly(issue.repo)}>
         <FilterIcon />
@@ -524,6 +532,7 @@ export function IssueMenu({ issues, isPicked, wide, onOpen, onToggle, onOnly, on
       <Item onSelect={() => onCopy(issue.url)}>
         <LinkIcon />
         Copy link
+        <Hint id="copy" />
       </Item>
       <Item onSelect={() => onCopy(issue.title)}>
         <TypeIcon />
@@ -590,7 +599,7 @@ export function Picker({ names, picked, onChange, what = "repo", textOf = short,
         {shown.length > 0 && (
           <CommandGroup onPointerDown={(e) => hasAll && startMarquee(e, picked, onChange, true)}>
             {hasAll && (
-              <CommandItem value=" all" onSelect={all} data-tip="Select all" data-keys={`${MOD} A`} className="max-md:min-h-11">
+              <CommandItem value=" all" onSelect={all} data-tip="Select all" {...keyHint("pickAll")} className="max-md:min-h-11">
                 <Checkbox tabIndex={-1} aria-hidden checked={everything || (shown.some((n) => picked.includes(n)) && "indeterminate")} className="pointer-events-none" />
                 All
                 {picked.length > 0 && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{picked.length} selected</span>}

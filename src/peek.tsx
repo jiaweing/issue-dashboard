@@ -4,12 +4,21 @@ import { HoverCard, HoverCardContent } from "@/components/ui/hover-card"
 import { Html, Tags, useDetail } from "@/issue-panel"
 import { ago, type Issue, type Target } from "@/lib/issues"
 
+let show: ((card: HTMLElement) => void) | null = null
+let shutBy: Event | null = null
+/** Opens the card of a row with the keyboard. */
+export const peekAt = (card: HTMLElement | null) => card && show?.(card)
+/** Whether this key has just closed the card. */
+export const isPeekShut = (e: Event) => shutBy === e
+
 type Props = { find: (key: string) => Issue | undefined; repos: Set<string>; onOpen: (t: Target) => void }
 
 // One card for the whole page: resting on an element with `data-peek` shows the latest comment of that issue.
 export function Peek({ find, repos, onOpen }: Props) {
   const [at, setAt] = useState<{ key: string; row: boolean; rect: DOMRect } | null>(null)
   const [open, setOpen] = useState(false)
+  const isOpen = useRef(false)
+  isOpen.current = open
   const timer = useRef(0)
   const wait = (ms: number, run: () => void) => {
     clearTimeout(timer.current)
@@ -18,6 +27,7 @@ export function Peek({ find, repos, onOpen }: Props) {
 
   useEffect(() => {
     let over: HTMLElement | null = null
+    let byKey = 0
     const onOver = (e: PointerEvent) => {
       if (e.pointerType === "touch" || !(e.target instanceof Element)) return
       if (e.target.closest("[data-slot=hover-card-content]")) {
@@ -37,8 +47,19 @@ export function Peek({ find, repos, onOpen }: Props) {
     const hide = (e: Event) => {
       if (e.target instanceof Element && e.target.closest("[data-slot=hover-card-content]")) return
       clearTimeout(timer.current)
+      if (e.type !== "scroll") clearTimeout(byKey)
       over = null
+      if (isOpen.current && !(e instanceof KeyboardEvent && /^(Shift|Control|Alt|Meta)$/.test(e.key))) shutBy = e
       setOpen(false)
+    }
+    show = (card) => {
+      clearTimeout(byKey)
+      // Going to a card scrolls the list, and a scroll closes this.
+      byKey = window.setTimeout(() => {
+        if (!card.isConnected) return
+        setAt({ key: card.dataset.key!, row: true, rect: card.getBoundingClientRect() })
+        setOpen(true)
+      }, 60)
     }
     const stop = new AbortController()
     const on = { capture: true, passive: true, signal: stop.signal }
@@ -47,6 +68,8 @@ export function Peek({ find, repos, onOpen }: Props) {
     return () => {
       stop.abort()
       clearTimeout(timer.current)
+      clearTimeout(byKey)
+      show = null
     }
   }, [])
 

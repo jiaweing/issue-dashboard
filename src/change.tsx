@@ -42,7 +42,7 @@ export function ChangeWindow({ listed, onOpen }: { listed: Issue[]; onOpen: (t: 
 
 function Body({ asking, listed, onOpen }: { asking: Asking; listed: Issue[]; onOpen: (t: Target) => void }) {
   if (asking.what === "close") return <Close {...asking} listed={listed} />
-  if ("issues" in asking) return <Choose what={asking.what} issues={asking.issues} />
+  if ("issues" in asking) return asking.only ? <ChooseOne kind={asking.only} issues={asking.issues} /> : <Choose what={asking.what} issues={asking.issues} />
   if (asking.what === "delete") return <Delete target={asking.target} comment={asking.comment} />
   if (asking.what === "create") return <Create repo={asking.repo} onOpen={onOpen} />
   return <Runs repo={asking.repo} />
@@ -207,6 +207,31 @@ function Choose({ what, issues }: { what: "labels" | "people"; issues: Issue[] }
       className="pb-2"
     >
       <OptionsPicker what={what} from={from} picked={picked} onChange={setPicked} noteOf={(n) => (issues.length > 1 && !before.includes(n) && issues.some((i) => has(i).includes(n)) ? "On some" : "")} />
+    </Frame>
+  )
+}
+
+// One of the labels of a kind takes the place of the one before, at once.
+function ChooseOne({ kind, issues }: { kind: "priority" | "type"; issues: Issue[] }) {
+  const from = useOptions([...new Set(issues.map((i) => i.repo))])
+  const isKind = (name: string) => name.toLowerCase().startsWith(`${kind}:`)
+  const labels = from.options?.labels.filter((l) => isKind(l.name))
+  const before = (i: Issue) => (i.labels ?? []).map((l) => l.name).filter(isKind)
+  const same = before(issues[0]).filter((name) => issues.every((i) => before(i).includes(name)))
+  function choose(names: string[]) {
+    const name = names.find((n) => !same.includes(n)) ?? ""
+    shut()
+    setLabels(issues, labels!.filter((l) => l.name === name), [...new Set(issues.flatMap(before))].filter((n) => n !== name))
+  }
+  return (
+    <Frame title={`${kind === "priority" ? "Priority" : "Type"} of ${nameOf(issues)}`} className="pb-2">
+      {labels && !labels.length ? (
+        <p className="py-6 text-center text-sm text-pretty text-muted-foreground">
+          {issues.every((i) => i.repo === issues[0].repo) ? short(issues[0].repo) : "One of these repos"} has no labels that begin with “{kind}:”.
+        </p>
+      ) : (
+        <OptionsPicker what="labels" from={{ ...from, options: from.options && { ...from.options, labels: labels! } }} picked={same} onChange={choose} />
+      )}
     </Frame>
   )
 }

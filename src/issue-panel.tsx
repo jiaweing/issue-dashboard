@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, ExternalLinkIcon, LinkIcon, XIcon } from "lucide-react"
-import { createContext, memo, type ReactNode, use, useEffect, useMemo, useRef, useState } from "react"
+import { createContext, memo, type ReactNode, type RefObject, use, useEffect, useMemo, useRef, useState } from "react"
 import { Skeleton } from "skullet/react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -8,7 +8,8 @@ import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/
 import { ResizableGrip } from "@/components/ui/resizable"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Editable, startEditing } from "@/editable"
-import { isAsking, setTitle, useActions } from "@/lib/actions"
+import { setTitle, useActions } from "@/lib/actions"
+import { keyHint } from "@/lib/keys"
 import { ago, type Detail, isPlainClick, type Issue, keyOf, short, type Tag, type Target } from "@/lib/issues"
 import { readDetail } from "@/lib/source"
 import { useSwipe } from "@/lib/touch"
@@ -155,7 +156,7 @@ function CopyLink() {
     return () => clearTimeout(timer)
   }, [copied])
   return (
-    <Button variant="ghost" size="icon" className="max-md:size-11" aria-label={copied ? "Link copied" : "Copy link"} data-tip={copied ? "Copied" : "Copy link"} onClick={() => navigator.clipboard.writeText(location.href).then(() => setCopied(true), () => {})}>
+    <Button variant="ghost" size="icon" className="max-md:size-11" aria-label={copied ? "Link copied" : "Copy link"} data-tip={copied ? "Copied" : "Copy link"} {...keyHint("copy")} onClick={() => navigator.clipboard.writeText(location.href).then(() => setCopied(true), () => {})}>
       {copied ? <CheckIcon /> : <LinkIcon />}
     </Button>
   )
@@ -171,6 +172,13 @@ type Props = {
   onOpen: (t: Target) => void
   onLabel: (issue: Issue, from: string, to: string) => void
   onClose: () => void
+  // The open issue as it is now, for the keys. Empty when it may not be changed from here.
+  mineRef: RefObject<Issue | null>
+  // The issue that a comment is to be written for, as soon as it is there.
+  replyTo: string
+  onReply: () => void
+  // Gives the focus back to the lists.
+  onGone: () => void
 }
 
 const WIDTH = 736
@@ -210,7 +218,7 @@ function Edge({ width, onWidth }: { width: number; onWidth: (w: number) => void 
   )
 }
 
-export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, onLabel, onClose }: Props) {
+export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, onLabel, onClose, mineRef, replyTo, onReply, onGone }: Props) {
   const phone = usePhone()
   const [width, setWidth] = useState(() => Number(localStorage.getItem("issues-panel-width")) || WIDTH)
   const [host, setHost] = useState<HTMLElement | null>(null)
@@ -222,17 +230,6 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   if (target && (last?.target !== target || last.issue !== issue)) setLast({ target, issue })
   const shown = target ? { target, issue } : last
   const { detail, isOld, failed, retry, more, loadingMore } = useDetail(target ?? last?.target ?? null, shown?.issue?.updatedAt)
-
-  useEffect(() => {
-    if (!target) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || viewer.current?.isOpen() || isAsking() || (e.target as Element).closest("input, textarea, select, [contenteditable]")) return
-      const to = e.key === "j" ? next : e.key === "k" ? prev : undefined
-      if (to) onStep(to)
-    }
-    addEventListener("keydown", onKey)
-    return () => removeEventListener("keydown", onKey)
-  })
 
   const { me, repos: writable, edits, note } = useActions()
   const { edit, start, stop } = useCommentEdit(shown?.target)
@@ -249,6 +246,15 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
     if (to && !viewer.current?.isOpen()) onStep(to)
   })
 
+  useEffect(() => {
+    if (!replyTo || !target || replyTo !== keyOf(target)) return
+    const box = host?.querySelector<HTMLElement>("[data-reply] textarea, [data-reply] [contenteditable=true]")
+    if (!box) return
+    box.focus({ preventScroll: true })
+    box.scrollIntoView({ block: "center" })
+    onReply()
+  })
+
   if (!shown) return null
   const { repo, number } = shown.target
   const change = edits.get(keyOf(shown.target))
@@ -261,6 +267,7 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   const Title = phone ? DrawerTitle : SheetTitle
   // Set when this issue may be changed from here.
   const mine: Issue | null = state && writable.has(repo) ? { what: "updated", updatedAt: "", closedAt: null, ...shown.issue, repo, number, url, title, state, labels, people } : null
+  mineRef.current = target ? mine : null
 
   const content: ReactNode = (
     <Pictures host={host} ref={viewer}>
@@ -268,20 +275,20 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
         <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
           {short(repo)} #{number}
         </span>
-        <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Previous issue" data-tip="Previous" data-keys="K" disabled={!prev} onClick={() => prev && onStep(prev)}>
+        <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Previous issue" data-tip="Previous" {...keyHint("previous")} disabled={!prev} onClick={() => prev && onStep(prev)}>
           <ChevronUpIcon />
         </Button>
-        <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Next issue" data-tip="Next" data-keys="J" disabled={!next} onClick={() => next && onStep(next)}>
+        <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Next issue" data-tip="Next" {...keyHint("next")} disabled={!next} onClick={() => next && onStep(next)}>
           <ChevronDownIcon />
         </Button>
         <CopyLink />
         <Button variant="ghost" size="icon" className="max-md:size-11" asChild>
-          <a href={url} target="_blank" rel="noopener noreferrer" aria-label="Open on GitHub" data-tip="Open on GitHub">
+          <a href={url} target="_blank" rel="noopener noreferrer" aria-label="Open on GitHub" data-tip="Open on GitHub" {...keyHint("github")}>
             <ExternalLinkIcon />
           </a>
         </Button>
         {!phone && (
-          <Button variant="ghost" size="icon" aria-label="Close" data-tip="Close" data-keys="Esc" onClick={onClose}>
+          <Button variant="ghost" size="icon" aria-label="Close" data-tip="Close" {...keyHint("back")} onClick={onClose}>
             <XIcon />
           </Button>
         )}
@@ -329,7 +336,11 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
             {(d) => (
               <div className="space-y-6">
                 {d.html && <Html html={d.html} repos={repos} onOpen={onOpen} />}
-                {mine && <CommentBox key={keyOf(mine)} issue={mine} />}
+                {mine && (
+                  <div data-reply="">
+                    <CommentBox key={keyOf(mine)} issue={mine} />
+                  </div>
+                )}
                 {d.total > 0 && (
                   <section className="space-y-3" aria-label="Comments">
                     <h3 className="text-sm font-medium">
@@ -377,7 +388,7 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
   const onOpenChange = (open: boolean) => !open && onClose()
   return phone ? (
     <Drawer open={!!target} onOpenChange={onOpenChange}>
-      <DrawerContent ref={setHost} onEscapeKeyDown={onEscapeKeyDown} aria-describedby={undefined} className="data-viewer:transform-none! data-viewer:will-change-auto">
+      <DrawerContent ref={setHost} data-issue="" onEscapeKeyDown={onEscapeKeyDown} aria-describedby={undefined} className="data-viewer:transform-none! data-viewer:will-change-auto">
         {content}
       </DrawerContent>
     </Drawer>
@@ -385,6 +396,7 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
     <Sheet open={!!target} onOpenChange={onOpenChange}>
       <SheetContent
         ref={setHost}
+        data-issue=""
         aria-describedby={undefined}
         className="w-auto max-w-[95vw]"
         style={{ width }}
@@ -393,6 +405,10 @@ export function IssuePanel({ target, issue, repos, prev, next, onStep, onOpen, o
           // The text gets the focus, so the arrow keys scroll it.
           e.preventDefault()
           text.current?.focus()
+        }}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault()
+          onGone()
         }}
       >
         <Edge width={width} onWidth={(w) => setWidth(fit(w))} />

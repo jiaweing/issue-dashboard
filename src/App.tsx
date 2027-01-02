@@ -1,7 +1,7 @@
 import { ChartColumnIcon, CircleCheckIcon, Columns3Icon, CopyIcon, EyeOffIcon, LinkIcon, ListFilterIcon, LoaderCircleIcon, PlusIcon, SearchIcon, SlidersHorizontalIcon, TagIcon, UserPlusIcon, XIcon } from "lucide-react"
 import { lazy, type PointerEvent, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { Skeleton, SkeletonBox } from "skullet/react"
-import { Change, IssueItem, IssueMenu, keysIn, LIST_LOOK, linesOf, linksOf, Picker, RepoMenu, RepoRow, Rows, toggled, usePicks } from "@/board"
+import { Change, IssueItem, IssueMenu, keysIn, LIST_LOOK, linesOf, linksOf, Picker, RepoMenu, RepoRow, Rows, toggled, usePicks, visit } from "@/board"
 import { ChangeWindow, lastRepo } from "@/change"
 import { CommandMenu } from "@/command-menu"
 import { Badge } from "@/components/ui/badge"
@@ -13,13 +13,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { startEditing } from "@/editable"
 import { BoardName, IssuePanel } from "@/issue-panel"
-import { connect, openWindow, pruneEdits, renameLabel, say, useActions, withEdits } from "@/lib/actions"
+import { KeyWindow } from "@/key-window"
+import { connect, openWindow, pruneEdits, renameLabel, reopenIssues, say, useActions, withEdits } from "@/lib/actions"
+import { focusedCard, focusKey, focusPanel, stepCard, stepPanel, useCardFocus } from "@/lib/card-focus"
 import { countPage } from "@/lib/count"
 import { readToken } from "@/lib/github"
 import { useInstall } from "@/lib/install"
 import { START, useLogin } from "@/lib/login"
 import { type Issue, keyOf, ownerOf, pathOf, type Repo, sameIssue, short, type State, type Target } from "@/lib/issues"
+import { keyHint, type KeyId, KEYS } from "@/lib/keys"
 import { isCovered, isOutside, startMarquee } from "@/lib/marquee"
 import { usePager } from "@/lib/pager"
 import { fillOrder } from "@/lib/panel-drag"
@@ -27,14 +31,16 @@ import { freshKey, HISTORY_MS, useHistory, useIssues } from "@/lib/source"
 import { changeRules, rulesOf, useRules, useRuleSync } from "@/lib/rule-store"
 import { factOfLabel, isBeyondStats, labelsLeftOut, leftOut, needsIssues, readHash, renameIn, type Rule, rulesIn, siftRows, toggleOut, WHOLE } from "@/lib/rules"
 import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices, withRest } from "@/lib/stats"
+import { listenToKeys } from "@/lib/shortcuts"
 import { usePull } from "@/lib/touch"
 import { cn } from "@/lib/utils"
-import { BOARD, type Board, DEFAULTS, isDeep, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, MOD, nameOf, type PanelView, PLAIN, repoOf, savePanelViews, useMedia, usePhone, useWide, type View } from "@/lib/view"
+import { BOARD, type Board, DEFAULTS, isDeep, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, nameOf, type PanelView, PLAIN, repoOf, savePanelViews, useMedia, usePhone, useWide, type View } from "@/lib/view"
 import { OwnOrder } from "@/own-order"
 import { PanelFilter, UNFILTERED } from "@/panel-filter"
+import { isIn, PanelFind } from "@/panel-find"
 import { Panels, toTop } from "@/panels"
 import { AccountMenu, BoardForm, More, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
-import { Peek } from "@/peek"
+import { isPeekShut, Peek, peekAt } from "@/peek"
 import { Pictures } from "@/pictures"
 import { HiddenCount, RuleChips } from "@/rule-bar"
 import { choicesOfIssues, choicesOfRepos, RuleMenu } from "@/rule-menu"
@@ -93,6 +99,8 @@ function firstRoute(): Route {
   return route
 }
 
+const urlOf = ({ repo, number }: Target) => `https://github.com/${repo}/issues/${number}`
+
 const someday = new Date().toISOString()
 const sampleIssue = (i: number): Issue => ({ repo: `owner/repository-${i}`, number: 1000 + i, title: "A short line that says what the issue is about", url: `#${i}`, state: "OPEN", what: "opened", updatedAt: someday, closedAt: someday, comments: 2 })
 const sample: State = {
@@ -114,7 +122,8 @@ const sharedAtStart = takeShared()
 const FLOAT = "pointer-events-auto bg-popover/90 shadow-lg ring-1 ring-foreground/5 backdrop-blur-md"
 const CHIP = cn(FLOAT, "h-11 max-w-full min-w-0 rounded-full font-normal hover:bg-popover")
 
-const typing = (e: KeyboardEvent) => e.target instanceof Element && !!e.target.closest("input, textarea, select, [contenteditable]")
+// What is in front of the page and takes the keys. The open issue is a part of the page.
+const isBehind = () => !!document.querySelector(["[role=dialog]:not([data-issue])", "[role=alertdialog]", "[role=menu]", "[data-slot=select-content]"].map((w) => `${w}:not([data-state=closed])`).join(", ") + ", [data-viewer], [data-dragging]")
 
 export default function App() {
   const [{ board, page: wanted, target, from }, setRoute] = useState(firstRoute)
@@ -141,6 +150,13 @@ export default function App() {
   const [peeked, setPeeked] = useState("")
   const [opening, setOpening] = useState(sharedAtStart)
   const [filtering, setFiltering] = useState(false)
+  // What a panel is narrowed to with a key. Empty while the field is open without a text.
+  const [finds, setFinds] = useState<Record<string, string>>({})
+  const [helping, setHelping] = useState(false)
+  const [replyTo, setReplyTo] = useState("")
+  const mine = useRef<Issue | null>(null)
+  // The panel that a key goes to, once it is there.
+  const aim = useRef({ panel: "", until: 0 })
   const closing = useRef(false)
   const isPhone = usePhone()
   const wide = useWide()
@@ -189,6 +205,7 @@ export default function App() {
   useEffect(() => {
     setPicked([])
     setPeeked("")
+    setFinds({})
   }, [board, page, wide])
 
   function go(next: Page) {
@@ -270,14 +287,26 @@ export default function App() {
     document.title = target ? `${short(target.repo)} #${target.number}` : state ? `${total} open issues` : "Issues"
   }, [state, total, target])
 
-  const around = !target ? [] : from === "stats" ? listed : lists && from !== "repos" ? lists.issues(from) : []
+  function issuesOf(panel: string, found: Lists) {
+    const all = found.issues(panel)
+    const q = finds[panel]
+    return q ? all.filter((i) => isIn(q, i.repo, `#${i.number}`, i.title, i.by, ...(i.labels ?? []).map((l) => l.name))) : all
+  }
+  const reposOf = (found: Lists) => (finds.repos ? found.repos.filter((r) => isIn(finds.repos, r.name)) : found.repos)
+  const around = !target ? [] : from === "stats" ? listed : lists && from !== "repos" ? issuesOf(from, lists) : []
   const at = around.findIndex((i) => sameIssue(i, target))
   const everyIssue = useMemo(() => new Map([...(state?.closed ?? []), ...(state?.rest ?? []), ...(state?.updates ?? [])].map((i) => [keyOf(i), i])), [state])
   const pickedIssues = picked.map((k) => everyIssue.get(k)).filter((i) => !!i)
   const canChange = pickedIssues.length > 0 && pickedIssues.every((i) => writable.has(i.repo))
   const shownIssue = target ? (everyIssue.get(keyOf(target)) ?? around[at]) : undefined
-  function newIssue() {
-    openWindow({ what: "create", repo: [repos.length === 1 ? repos[0] : "", target?.repo ?? "", lastRepo()].find((name) => writable.has(name)) ?? "" })
+  // An issue that leaves its list while it is open, such as by closing it, still has the next one after it.
+  const place = useRef({ key: "", at: -1 })
+  if (target && at >= 0) place.current = { key: keyOf(target), at }
+  const left = target && at < 0 && place.current.key === keyOf(target) ? place.current.at : -1
+  const before = around[(at >= 0 ? at : left) - 1]
+  const after = at >= 0 ? around[at + 1] : around[left]
+  function newIssue(repo = "") {
+    openWindow({ what: "create", repo: [repo, repos.length === 1 ? repos[0] : "", target?.repo ?? "", lastRepo()].find((name) => writable.has(name)) ?? "" })
   }
 
   function pickRepos(next: string[]) {
@@ -344,40 +373,157 @@ export default function App() {
     choose(Object.fromEntries(FILTERS.map((f) => [f, CHOICES[f]])))
   }
 
-  const keys = useRef<(e: KeyboardEvent) => void>(() => {})
-  keys.current = (e) => {
-    const mod = e.ctrlKey || e.metaKey
-    const key = e.key.toLowerCase()
-    if (mod && key === "k" && !e.shiftKey && !e.altKey) {
-      e.preventDefault()
-      return setCommands((open) => !open)
-    }
-    if (e.defaultPrevented || typing(e) || document.querySelector("[role=dialog], [role=menu]")) return
-    if (mod && key === "a") {
-      const list = document.activeElement?.closest("[data-list]") ?? document.querySelector("[data-list]:hover")
-      if (!list) return
-      e.preventDefault()
-      return list.getAttribute("data-list") === "repos" ? pickRepos(keysIn(list)) : setPicked(keysIn(list))
-    }
-    if (mod && key === "c" && pickedIssues.length && !getSelection()?.toString()) {
-      e.preventDefault()
-      return void copy(linesOf(pickedIssues))
-    }
-    if (mod || e.altKey) return
-    if (key === "/") {
-      e.preventDefault()
-      setCommands(true)
-    }
-    if (key === "escape") {
-      if (picked.length) setPicked([])
-      else if (repos.length) pickRepos([])
-    }
+  // What the keys are about: the open issue, what is selected or the card with the focus.
+  const cardIssue = () => everyIssue.get(focusedCard()?.dataset.key ?? "")
+  const open = () => mine.current ?? shownIssue
+  const isRepos = (card: Element) => card.closest("[data-list]")?.getAttribute("data-list") === "repos"
+  function change(run: (issues: Issue[]) => void, one = false) {
+    const card = cardIssue()
+    const about = target ? open() : one ? (card ?? (pickedIssues.length === 1 ? pickedIssues[0] : undefined)) : undefined
+    const issues = about ? [about] : target ? [] : !one && pickedIssues.length ? pickedIssues : !one && card ? [card] : []
+    const no = target ? !mine.current && target.repo : issues.find((i) => !writable.has(i.repo))?.repo
+    if (no) return say(writable.size ? `The issues of ${short(no)} cannot be changed from here` : "Log in to change issues", { bad: true })
+    if (!issues.length) return say(one && pickedIssues.length > 1 ? "This works with one issue at a time" : "Go to an issue first, with J and K")
+    run(issues)
   }
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => keys.current(e)
-    addEventListener("keydown", onKey)
-    return () => removeEventListener("keydown", onKey)
-  }, [])
+  function goTo(to: Page) {
+    if (!pages.includes(to)) return false
+    aim.current = { panel: to === "stats" ? "" : to, until: Date.now() + 3_000 }
+    if (to === "stats" || !wide || onStats) {
+      const next = wide && to !== "stats" ? "repos" : to
+      // Another page also leaves the open issue.
+      if (next !== page) pager.to(next)
+      else if (target) closeIssue()
+    } else if (target) closeIssue()
+    if (wide && to !== "stats" && !layout.panels.includes(to)) togglePanel(to)
+    goWanted()
+  }
+  function goWanted() {
+    const { panel, until } = aim.current
+    if (!panel || document.querySelector("[data-issue]")) return false
+    const isThere = focusPanel(panel)
+    if (isThere || Date.now() > until) aim.current = { panel: "", until: 0 }
+    return isThere
+  }
+  useEffect(() => void goWanted())
+  // The focus goes to the card of the issue that was open last, also after going on to others in it.
+  const lastOpen = useRef({ key: "", from: "" })
+  if (target) lastOpen.current = { key: keyOf(target), from }
+  function backToLists() {
+    if (!goWanted()) focusKey(lastOpen.current.from, lastOpen.current.key)
+  }
+  useCardFocus()
+
+  const does: Partial<Record<KeyId, (e: KeyboardEvent) => boolean | void>> = {
+    commands: () => setCommands(!commands),
+    help: () => setHelping(true),
+    find: () => {
+      if (target) return false
+      if (onStats) return setCommands(true)
+      const panel = (focusedCard() ?? document.querySelector("[data-list]:hover"))?.closest<HTMLElement>("[data-panel]")?.dataset.panel ?? (wide ? shownPanels[0] : page)
+      setFinds((all) => ({ ...all, [panel]: all[panel] ?? "" }))
+      requestAnimationFrame(() => document.querySelector<HTMLInputElement>(`[data-find="${CSS.escape(panel)}"]`)?.select())
+    },
+    toRepos: () => goTo("repos"),
+    toUpdates: () => goTo("updates"),
+    toClosed: () => goTo("closed"),
+    toStats: () => goTo("stats"),
+    next: (e) => step(1, e),
+    previous: (e) => step(-1, e),
+    left: (e) => stepAside(-1, e),
+    right: (e) => stepAside(1, e),
+    peek: (e) => {
+      const card = focusedCard()
+      if (target || !card || isRepos(card)) return false
+      if (!isPeekShut(e)) peekAt(card)
+    },
+    back: (e) => {
+      if (target) return false
+      if (isPeekShut(e)) return
+      if (picked.length) return setPicked([])
+      if (Object.keys(finds).length) return setFinds({})
+      if (!repos.length) return false
+      pickRepos([])
+    },
+    pick: () => {
+      const card = focusedCard()
+      if (target || !card) return false
+      ;(isRepos(card) ? repoPicks : issuePicks).pick(card)
+    },
+    pickTo: () => {
+      const card = focusedCard()
+      if (target || !card) return false
+      ;(isRepos(card) ? repoPicks : issuePicks).pickTo(card)
+    },
+    pickAll: () => {
+      const list = document.activeElement?.closest("[data-list]") ?? document.querySelector("[data-list]:hover")
+      if (target || !list) return false
+      if (isRepos(list)) pickRepos(keysIn(list))
+      else setPicked(keysIn(list))
+    },
+    create: () => {
+      const card = focusedCard()
+      if (!writable.size) return say("Log in to write issues", { bad: true })
+      newIssue(card && !target ? (isRepos(card) ? card.dataset.key : cardIssue()?.repo) : "")
+    },
+    rename: () =>
+      change(([issue]) => {
+        if (target) return void startEditing(document.querySelector("[data-issue]"))
+        const key = keyOf(issue)
+        startEditing(focusedCard() ?? document.querySelector(`[data-list] [data-key="${CSS.escape(key)}"]`))
+      }, true),
+    reply: () =>
+      change(([issue]) => {
+        setReplyTo(keyOf(issue))
+        if (!target) openIssue(issue, focusedCard()?.closest<HTMLElement>("[data-panel]")?.dataset.panel ?? from)
+      }, true),
+    assign: () => change((issues) => openWindow({ what: "people", issues })),
+    labels: () => change((issues) => openWindow({ what: "labels", issues })),
+    priority: () => change((issues) => openWindow({ what: "labels", issues, only: "priority" })),
+    type: () => change((issues) => openWindow({ what: "labels", issues, only: "type" })),
+    state: () => change((issues) => (issues.some((i) => i.state === "OPEN") ? openWindow({ what: "close", issues, then: () => setPicked([]) }) : void reopenIssues(issues))),
+    undo: () => {
+      if (!note?.undo) return false
+      note.undo()
+    },
+    copy: () => {
+      if (getSelection()?.toString()) return false
+      const card = focusedCard()
+      const text = target ? urlOf(target) : pickedIssues.length > 1 ? linesOf(pickedIssues) : (pickedIssues[0] ?? cardIssue())?.url || (card && isRepos(card) ? card.dataset.key : "")
+      if (!text) return false
+      copy(text)
+    },
+    github: () => {
+      const card = focusedCard()
+      const url = target ? urlOf(target) : (cardIssue() ?? (pickedIssues.length === 1 ? pickedIssues[0] : undefined))?.url || (card && isRepos(card) ? `https://github.com/${card.dataset.key}/issues` : "")
+      if (!url) return false
+      visit(url)
+    },
+  }
+  function step(by: 1 | -1, e: KeyboardEvent) {
+    // The arrows scroll a text. Between the cards they have their place in `usePicks`.
+    if (e.key.startsWith("Arrow")) return false
+    if (!target) {
+      if (!stepCard(by)) return false
+      if (isPeekShut(e)) peekAt(focusedCard())
+      return
+    }
+    const to = by > 0 ? after : before
+    if (to) openIssue(to, from, true)
+  }
+  function stepAside(by: 1 | -1, e: KeyboardEvent) {
+    if (target || onStats || (e.key.startsWith("Arrow") && !focusedCard())) return false
+    if (wide) return stepPanel(by)
+    const to = pages[pages.indexOf(page) + by]
+    if (to) goTo(to)
+  }
+  const keys = useRef<(id: KeyId, e: KeyboardEvent) => boolean | void>(() => {})
+  keys.current = (id, e) => {
+    // The command menu closes with the key that opened it.
+    if (isBehind() && !(id === "commands" && commands)) return false
+    return does[id]?.(e)
+  }
+  useEffect(() => listenToKeys(KEYS, (id, e) => keys.current(id, e)), [])
 
   const labels = useMemo(() => labelsIn(past.rows ?? [], repos).map(([label]) => label), [past.rows, repos])
   const { pull, busy } = usePull(refresh, isPhone)
@@ -390,7 +536,7 @@ export default function App() {
   function list(panel: string, found: Lists) {
     const repoRow = (r: Repo) => <RepoRow key={r.name} repo={r} fresh={fresh.get(`${r.name} ${r.open}`)} on={repos.includes(r.name)} now={now} />
     if (panel === "repos")
-      return found.repos.length ? (
+      return reposOf(found).length ? (
         <Rows
           kind="repos"
           panel={panel}
@@ -409,17 +555,17 @@ export default function App() {
           }}
         >
           {views.repos?.repoSort === "own" ? (
-            <OwnOrder names={found.repos.map((r) => r.name)} onOrder={orderRepos}>
+            <OwnOrder names={reposOf(found).map((r) => r.name)} onOrder={orderRepos}>
               {(name) => repoRow(found.repos.find((r) => r.name === name)!)}
             </OwnOrder>
           ) : (
-            found.repos.map(repoRow)
+            reposOf(found).map(repoRow)
           )}
         </Rows>
       ) : (
         <Nothing />
       )
-    const issues = found.issues(panel)
+    const issues = issuesOf(panel, found)
     const closed = panel === "closed"
     // The time in a row is the one it is sorted by.
     const byAge = views[panel]?.sort === "newest" || views[panel]?.sort === "oldest"
@@ -475,13 +621,15 @@ export default function App() {
           ))}
         </Rows>
         {issues.length > shown && (
-          <Button variant="ghost" className="mt-1 h-11 w-full text-muted-foreground" onClick={() => setShown(shown + SHOWN)}>
+          <Button data-more="" variant="ghost" className="mt-1 h-11 w-full text-muted-foreground" onClick={() => setShown(shown + SHOWN)}>
             Show more
           </Button>
         )}
       </>
     )
   }
+
+  const find = (panel: string) => panel in finds && <PanelFind panel={panel} name={nameOf(layout, panel)} text={finds[panel]} onText={(text) => setFinds(({ [panel]: _, ...rest }) => (text === null ? rest : { ...rest, [panel]: text }))} />
 
   // The rules of a panel and what they hide. Without a toolbar those of the whole board are here too.
   function ruleBar(panel: string, found: Lists | null) {
@@ -533,7 +681,7 @@ export default function App() {
     </Button>
   )
   const foundIn = (data: State) => (data === state && lists ? lists : listsOf(data, DEFAULTS, {}))
-  const countOf = (panel: string, found: Lists) => (panel === "repos" ? found.repos : found.issues(panel)).length
+  const countOf = (panel: string, found: Lists) => (panel === "repos" ? reposOf(found) : issuesOf(panel, found)).length
   const tools = (panel: string, found: Lists) => <PanelFilter panel={panel} view={views[panel] ?? PLAIN} lists={found} names={names} rules={rules} onChange={(change) => setPanel(panel, change)} onOut={(fact) => editRules((all) => toggleOut(all, panel, fact))} onRules={() => setOpening({ place: panel })} />
   // The form takes the place of the lists until there is something to show.
   const start = !state && (!hasFeed ? !board : !!error && !!board)
@@ -588,12 +736,12 @@ export default function App() {
               </Button>
               {phone && <PhoneLink url={phone} />}
               {!start && (
-                <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Search" data-tip="Search" data-keys={`${MOD} K`} onClick={() => setCommands(true)}>
+                <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Search" data-tip="Search" {...keyHint("commands")} onClick={() => setCommands(true)}>
                   <SearchIcon />
                 </Button>
               )}
               {!start && writable.size > 0 && (
-                <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="New issue" data-tip="New issue" onClick={newIssue}>
+                <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="New issue" data-tip="New issue" {...keyHint("create")} onClick={() => newIssue()}>
                   <PlusIcon />
                 </Button>
               )}
@@ -817,6 +965,7 @@ export default function App() {
                           <Panels board={layout} panels={shownPanels} onBoard={setLayout} countOf={(panel) => countOf(panel, found)} tools={(panel) => tools(panel, found)} onPress={press}>
                             {(panel) => (
                               <>
+                                {find(panel)}
                                 {ruleBar(panel, found)}
                                 {list(panel, found)}
                               </>
@@ -844,6 +993,7 @@ export default function App() {
                                       </span>
                                       {tools(pane.page, found)}
                                     </div>
+                                    {find(pane.page)}
                                     {ruleBar(pane.page, found)}
                                     {list(pane.page, found)}
                                   </>
@@ -874,11 +1024,11 @@ export default function App() {
                     </span>
                     {canChange &&
                       [
-                        ...(pickedIssues.some((i) => i.state === "OPEN") ? [{ text: "Close", Icon: CircleCheckIcon, run: () => openWindow({ what: "close", issues: pickedIssues, then: () => setPicked([]) }) }] : []),
-                        { text: "Labels", Icon: TagIcon, run: () => openWindow({ what: "labels", issues: pickedIssues }) },
-                        { text: "Assign", Icon: UserPlusIcon, run: () => openWindow({ what: "people", issues: pickedIssues }) },
-                      ].map(({ text, Icon, run }) => (
-                        <Button key={text} variant="ghost" className="max-sm:size-11 max-sm:px-0 max-md:h-11" aria-label={text} onClick={run}>
+                        ...(pickedIssues.some((i) => i.state === "OPEN") ? [{ text: "Close", key: "state" as const, Icon: CircleCheckIcon, run: () => openWindow({ what: "close", issues: pickedIssues, then: () => setPicked([]) }) }] : []),
+                        { text: "Labels", key: "labels" as const, Icon: TagIcon, run: () => openWindow({ what: "labels", issues: pickedIssues }) },
+                        { text: "Assign", key: "assign" as const, Icon: UserPlusIcon, run: () => openWindow({ what: "people", issues: pickedIssues }) },
+                      ].map(({ text, key, Icon, run }) => (
+                        <Button key={text} variant="ghost" className="max-sm:size-11 max-sm:px-0 max-md:h-11" aria-label={text} data-tip={text} {...keyHint(key)} onClick={run}>
                           <Icon />
                           <span className="max-sm:hidden">{text}</span>
                         </Button>
@@ -887,11 +1037,11 @@ export default function App() {
                       <LinkIcon />
                       <span className={cn(canChange && "max-sm:hidden")}>Links</span>
                     </Button>
-                    <Button variant="ghost" className={cn("max-md:h-11", canChange && "max-sm:hidden")} onClick={() => copy(linesOf(pickedIssues))} data-tip="Copy titles and links" data-keys={`${MOD} C`}>
+                    <Button variant="ghost" className={cn("max-md:h-11", canChange && "max-sm:hidden")} onClick={() => copy(linesOf(pickedIssues))} data-tip="Copy titles and links" {...keyHint("copy")}>
                       <CopyIcon />
                       List
                     </Button>
-                    <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Clear selection" data-tip="Clear" data-keys="Esc" onClick={() => setPicked([])}>
+                    <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Clear selection" data-tip="Clear" {...keyHint("back")} onClick={() => setPicked([])}>
                       <XIcon />
                     </Button>
                   </>
@@ -925,21 +1075,27 @@ export default function App() {
             onOther={() => pager.to(onStats ? "repos" : "stats")}
             onClearFresh={() => clearFresh()}
             about={pickedIssues.length ? pickedIssues : shownIssue ? [shownIssue] : []}
-            onNew={newIssue}
+            onNew={() => newIssue()}
+            onKeys={() => setHelping(true)}
           />
           <IssuePanel
             target={target}
             issue={shownIssue}
             repos={known}
-            prev={at > 0 ? around[at - 1] : undefined}
-            next={at >= 0 ? around[at + 1] : undefined}
+            prev={before}
+            next={after}
             onStep={(to) => openIssue(to, from, true)}
             onOpen={(to) => openIssue(to)}
             onLabel={(issue, label, to) => renameLabel(issue.repo, label, to, everyIssue.has(keyOf(issue)) ? [...everyIssue.values()] : [issue, ...everyIssue.values()], (old, now) => carryLabel(issue.repo, old, now))}
             onClose={closeIssue}
+            mineRef={mine}
+            replyTo={replyTo}
+            onReply={() => setReplyTo("")}
+            onGone={backToLists}
           />
           <RuleWindow at={opening} onAt={setOpening} rules={rules} onRules={editRules} layout={layout} repos={state?.repos ?? []} issues={[...everyIssue.values()]} path={pathFor(board, "repos")} />
           <ChangeWindow listed={[...everyIssue.values()]} onOpen={(to) => openIssue(to)} />
+          <KeyWindow open={helping} onOpenChange={setHelping} />
           <Tips />
         </div>
       </Owners>

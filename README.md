@@ -27,10 +27,18 @@ Every open issue, update and close across all your GitHub repos on one live page
 
 | Key | |
 | --- | --- |
-| `Ctrl K` or `/` | Find issues, repos and commands |
-| `J` `K` | Next and previous issue |
-| `Ctrl A` | Select all |
-| `Esc` | Close or clear |
+| `?` | Every shortcut, with a search |
+| `Ctrl K` | Find issues, repos and commands |
+| `/` | Filter the panel |
+| `J` `K`, `←` `→` | Next and previous card, the panels beside it |
+| `Enter`, `Space`, `Esc` | Open, peek, one step back |
+| `G` then `R` `U` `C` `S` | Go to repos, updates, closed or stats |
+| `X`, `Shift X`, `Ctrl A` | Select one, a range or all |
+| `C` `E` `R` | New issue, rename, reply |
+| `L` `P` `T` `A` `S` | Labels, priority, type, people, close or reopen |
+| `Ctrl C` `O` | Copy the link, open on GitHub |
+
+They all come from one list, `src/lib/keys.ts`. `src/lib/shortcuts.ts` knows nothing about this app.
 
 ## Log in with GitHub
 

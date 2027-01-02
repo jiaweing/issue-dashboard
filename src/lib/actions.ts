@@ -18,7 +18,8 @@ type Note = { text: string; bad?: boolean; undo?: () => void }
 // The window that asks for the rest of a change.
 export type Asking =
   | { what: "close"; issues: Issue[]; comment?: string; then?: () => void }
-  | { what: "labels" | "people"; issues: Issue[] }
+  // `only`: one label of this kind, such as `priority:high`.
+  | { what: "labels" | "people"; issues: Issue[]; only?: "priority" | "type" }
   | { what: "delete"; target: Target; comment: number }
   | { what: "create" | "runs"; repo: string }
 type Store = {

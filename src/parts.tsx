@@ -12,6 +12,7 @@ import { Editable, startEditing } from "@/editable"
 import { say } from "@/lib/actions"
 import { checkNames, namesIn, readToken, saveToken } from "@/lib/github"
 import { isPlainClick } from "@/lib/issues"
+import { keyHint } from "@/lib/keys"
 import { boardOf, logOut, useLogin } from "@/lib/login"
 import { fillOrder, sortHandle, useSortable } from "@/lib/panel-drag"
 import { type Settings, setSettings, SPEEDS, STAYS, THEMES, TINT_COLORS, TINTS, useSettings } from "@/lib/settings"
@@ -319,7 +320,7 @@ function SavedBoard({ board, onBoard, item }: { board: string; onBoard: (board: 
           <Editable start="double" className="min-w-0 flex-1 truncate" value={name} label="Name of the board" maxLength={60} onSave={save} />
         </a>
       </Button>
-      <Button type="button" variant="ghost" size="icon" className="shrink-0 text-muted-foreground max-md:size-11" aria-label={`Rename ${name}`} data-tip="Rename" data-keys="F2" onClick={(e) => startEditing(e.currentTarget.parentElement)}>
+      <Button type="button" variant="ghost" size="icon" className="shrink-0 text-muted-foreground max-md:size-11" aria-label={`Rename ${name}`} data-tip="Rename" {...keyHint("rename")} onClick={(e) => startEditing(e.currentTarget.parentElement)}>
         <PencilIcon />
       </Button>
     </div>
