@@ -2,6 +2,7 @@ import type { PointerEvent } from "react"
 
 const START = 5 // px until a press becomes a drag
 const EDGE = 36 // px from the edge where the list begins to scroll
+const BAR = 16 // px for a scrollbar that lies over the rows
 
 const keysOf = (rows: Iterable<HTMLElement>) => [...new Set([...rows].map((r) => r.dataset.key!))]
 
@@ -33,15 +34,18 @@ export function startMarquee(e: PointerEvent<HTMLElement>, picked: string[], onP
 
   const scroller = scrollerOf(target)
   const isPage = scroller === document.scrollingElement
-  // The scrollbar is for scrolling.
-  if (e.clientX >= scroller.getBoundingClientRect().left + scroller.clientWidth) return
-  const { pointerId } = e
+  // The scrollbar is for scrolling. One that takes no room of its own lies over the rows.
+  const width = isPage ? innerWidth : (scroller as HTMLElement).offsetWidth
+  const bar = width === scroller.clientWidth && scroller.scrollHeight > scroller.clientHeight ? BAR : 0
+  if (e.clientX >= scroller.getBoundingClientRect().left + scroller.clientWidth - bar) return
+  const { pointerId, clientX, clientY } = e
   const from = { x: e.clientX, y: e.clientY + scroller.scrollTop }
   let now: { clientX: number; clientY: number; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean } = e.nativeEvent
   let frame: HTMLElement | null = null
   let timer = 0
   let said = picked.join("\n")
   let first = ""
+  let scrolled = false
   const stop = new AbortController()
   const on = { signal: stop.signal, capture: true }
 
@@ -72,9 +76,9 @@ export function startMarquee(e: PointerEvent<HTMLElement>, picked: string[], onP
   function end() {
     stop.abort()
     cancelAnimationFrame(timer)
-    if (!frame) return
-    frame.remove()
-    // The click that follows a drag is not one.
+    if (!frame && !scrolled) return
+    frame?.remove()
+    // The click that follows a drag or the wheel is not one.
     const swallow = (c: Event) => {
       c.preventDefault()
       c.stopPropagation()
@@ -87,8 +91,11 @@ export function startMarquee(e: PointerEvent<HTMLElement>, picked: string[], onP
     "pointermove",
     (m) => {
       if (m.pointerId !== pointerId) return
+      // The release can be missed, such as over a scrollbar or outside the window.
+      if (!(m.buttons & 1)) return end()
       now = m
-      if (frame || Math.hypot(m.clientX - from.x, m.clientY + scroller.scrollTop - from.y) < START) return
+      // Only the way of the mouse counts, not how far the list scrolled.
+      if (frame || scrolled || Math.hypot(m.clientX - clientX, m.clientY - clientY) < START) return
       // Rows under the mouse no longer hover, so no tip or preview opens on the way.
       area.setPointerCapture(pointerId)
       getSelection()?.removeAllRanges()
@@ -109,6 +116,8 @@ export function startMarquee(e: PointerEvent<HTMLElement>, picked: string[], onP
     on,
   )
   addEventListener("pointercancel", end, on)
+  // Who turns the wheel before dragging wants to scroll. In a drag it takes more rows along.
+  addEventListener("wheel", () => void (scrolled ||= !frame), { ...on, passive: true })
   // Of the window. The press also takes the focus away from what had it before.
   addEventListener("blur", (b) => b.target === window && end(), on)
   // Text and pictures in the rows would start a drag of their own.

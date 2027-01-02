@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      url:
+        description: Site to test in the browser instead of the new build
 permissions:
   contents: read
 jobs:
@@ -27,3 +30,16 @@ jobs:
           path: |
             dist
             bun.lock
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE_URL: ${{ inputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install
+      - if: ${{ !inputs.url }}
+        run: bun run build
+      # Chrome is part of the runner.
+      - run: bun run test

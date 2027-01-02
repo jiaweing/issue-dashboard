@@ -5,7 +5,7 @@
   "repository": "github:jiaweing/issue-dashboard",
   "type": "module",
   "engines": { "node": ">=22" },
-  "scripts": { "build": "vite build", "start": "node start.mjs", "typecheck": "tsc --noEmit" },
+  "scripts": { "build": "vite build", "start": "node start.mjs", "test": "playwright test", "typecheck": "tsc --noEmit" },
   "dependencies": {
     "@ramka/react": "0.2.0",
     "class-variance-authority": "0.7.1",
@@ -26,6 +26,7 @@
     "vaul": "1.1.2"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

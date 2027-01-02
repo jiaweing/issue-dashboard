@@ -6,3 +6,4 @@ repos.json
 history.json
 jobs.json*
 .env
+test-results
