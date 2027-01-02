@@ -32,27 +32,25 @@ Every open issue, update and close across all your GitHub repos, on one live pag
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/issue-dark.png">
-  <img src="docs/pictures/issue-light.png" alt="An issue with its labels, text and comments, open next to the lists" width="49.5%">
+  <img src="docs/pictures/issue-light.png" alt="An issue with its labels, text and comments, open next to the lists" width="49%">
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/stats-dark.png">
-  <img src="docs/pictures/stats-light.png" alt="Stats of seven days: opened and closed, closing rate, age of open issues and time to close" width="49.5%">
+  <img src="docs/pictures/stats-light.png" alt="Stats of seven days: opened and closed, closing rate, age of open issues and time to close" width="49%">
 </picture>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/phone-list-dark.png">
-    <img src="docs/pictures/phone-list-light.png" alt="Latest updates on a phone" width="31%">
+    <img src="docs/pictures/phone-list-light.png" alt="Latest updates on a phone" width="32%">
   </picture>
-  &nbsp;
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/phone-issue-dark.png">
-    <img src="docs/pictures/phone-issue-light.png" alt="An issue in a drawer on a phone" width="31%">
+    <img src="docs/pictures/phone-issue-light.png" alt="An issue in a drawer on a phone" width="32%">
   </picture>
-  &nbsp;
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/phone-stats-dark.png">
-    <img src="docs/pictures/phone-stats-light.png" alt="Stats on a phone" width="31%">
+    <img src="docs/pictures/phone-stats-light.png" alt="Stats on a phone" width="32%">
   </picture>
 </p>
 
