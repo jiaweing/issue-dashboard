@@ -1,6 +1,6 @@
 // Putting things in order by dragging them or with the keyboard. This file knows nothing about the app around it.
-import { type KeyboardEvent, type PointerEvent, useCallback, useRef, useState } from "react"
-import { flushSync } from "react-dom"
+import { createElement, type KeyboardEvent, type PointerEvent, useCallback, useRef, useState } from "react"
+import { createPortal, flushSync } from "react-dom"
 
 const START = 4 // px until a press becomes a drag
 const HOLD = 300 // ms that a finger holds an item until it is lifted
@@ -381,7 +381,7 @@ export type SortableOptions = {
   announce?: (label: string, place: number, count: number) => string
 }
 
-// Spread `listProps` on the list and `itemProps(key)` on each item, and `sortHandle` or `sortGrip` on a part of it. Show `message` in an `aria-live` element.
+// Spread `listProps` on the list and `itemProps(key)` on each item, and `sortHandle` or `sortGrip` on a part of it. Put `live` beside the list, for screen readers.
 export function useSortable({ items, onReorder, axis, labelOf = (key) => key, announce = (label, place, count) => `${label}, place ${place} of ${count}` }: SortableOptions) {
   const [message, setMessage] = useState("")
   const list = useRef<HTMLElement | null>(null)
@@ -444,7 +444,8 @@ export function useSortable({ items, onReorder, axis, labelOf = (key) => key, an
   const steps: Record<string, number> = axis === "x" ? { ArrowLeft: -1, ArrowRight: 1 } : { ArrowUp: -1, ArrowDown: 1 }
   return {
     move,
-    message,
+    // At the end of the page, because a window hides everything behind it except for the way to a live region.
+    live: createPortal(createElement("p", { "aria-live": "polite", className: "sr-only" }, message), document.body),
     listProps: {
       "data-sort-list": "",
       ref,

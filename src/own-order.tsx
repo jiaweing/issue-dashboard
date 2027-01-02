@@ -10,9 +10,7 @@ export function OwnOrder({ names, onOrder, children }: Props) {
   const sort = useSortable({ items: names, axis: "y", labelOf: short, onReorder: onOrder })
   return (
     <>
-      <p aria-live="polite" className="sr-only">
-        {sort.message}
-      </p>
+      {sort.live}
       <div {...sort.listProps}>
         {names.map((name) => (
           <div key={name} {...sort.itemProps(name)} className="flex items-center rounded-md data-dragging:bg-popover data-[dragging=lift]:shadow-lg">

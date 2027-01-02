@@ -410,10 +410,8 @@ export function BoardForm({ board, onBoard, className }: { board: string; onBoar
         {busy ? "Opening" : "Open"}
       </Button>
       {recent.length > 0 && (
-        <div className="relative -mx-2">
-          <p aria-live="polite" className="sr-only">
-            {sort.message}
-          </p>
+        <div className="-mx-2">
+          {sort.live}
           <div {...sort.listProps}>
             {recent.map((b) => (
               <SavedBoard key={b} board={b} onBoard={onBoard} item={sort.itemProps(b)} />

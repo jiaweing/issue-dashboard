@@ -59,9 +59,7 @@ export function Panels({ board, panels, onBoard, countOf, tools, onPress, childr
 
   return (
     <div className="h-full overflow-x-auto overflow-y-hidden">
-      <p aria-live="polite" className="sr-only">
-        {sort.message}
-      </p>
+      {sort.live}
       <ResizablePanelGroup
         // Another order moves the panels that are there. Only other panels begin anew.
         key={[...panels].sort().join(" ")}

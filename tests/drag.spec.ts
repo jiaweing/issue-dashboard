@@ -27,8 +27,11 @@ async function open(page: Page, baseURL: string, { path = "/", width = 1440, row
   }, saved)
   await page.goto(path)
   await page.locator("[data-key^='acme/']").first().waitFor()
+  await settled(page)
 }
 
+// The made-up panels of the skeleton are still there while they fade out.
+const settled = (page: Page) => expect(page.locator("[skullet-loading], [skullet-ghost]")).toHaveCount(0)
 const item = (page: Page, key: string) => page.locator(`[data-sort-key="${key}"]`)
 const head = (page: Page, panel: string) => item(page, panel).locator("h2")
 const lifted = (page: Page) => page.locator("[data-dragging=lift]")
@@ -182,6 +185,8 @@ test("a click renames a panel", async ({ page, baseURL }) => {
   await rename("Inbox")
   await expect(page.getByRole("region", { name: "Inbox" })).toBeVisible()
   await page.reload()
+  await page.locator("[data-key='acme/one']").first().waitFor()
+  await settled(page)
   await expect(name).toHaveText("Inbox")
   // While it is edited, a drag marks text.
   await name.click()
@@ -296,11 +301,12 @@ test("repos get an order of their own", async ({ page, baseURL }) => {
   await page.getByRole("button", { name: "Sort and filter Repos" }).click()
   await page.getByRole("combobox", { name: "Sort" }).click()
   await page.getByRole("option", { name: "My order" }).click()
+  await expect(page.getByRole("listbox")).toHaveCount(0)
   await page.keyboard.press("Escape")
+  await expect(page.getByRole("combobox", { name: "Sort" })).toHaveCount(0)
   await expect(grip(page, "acme/one")).toBeVisible()
   // It begins with the order that was there.
   expect(await rows(page)).toEqual(["one", "two", "three", "four", "five"])
-  await expect(page.locator("[data-radix-popper-content-wrapper]")).toHaveCount(0)
 
   const to = await middle(item(page, "acme/three"))
   const from = await press(page, grip(page, "acme/one"))
@@ -321,6 +327,8 @@ test("repos get an order of their own", async ({ page, baseURL }) => {
   await page.keyboard.press("ArrowDown")
   await expect(page.locator("[data-list=repos] [data-key='acme/four']")).toBeFocused()
   await page.reload()
+  await page.locator("[data-key='acme/one']").first().waitFor()
+  await settled(page)
   await expect(grip(page, "acme/one")).toBeVisible()
   expect(await rows(page)).toEqual(["two", "three", "one", "five", "four"])
 })
