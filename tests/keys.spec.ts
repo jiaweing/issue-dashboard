@@ -155,6 +155,11 @@ test("the pages on a phone with a keyboard", async ({ page, baseURL }) => {
   await press(page, "g", "u")
   await expect(page).toHaveURL(/\/updates$/)
   await expect.poll(() => focused(page)).toBe(`${MINE}#1`)
+  // The focus came while the page was still sliding, and it slides all the way.
+  const left = async () => (await page.locator("[data-panel=updates] [data-key]").first().boundingBox())?.x ?? -1
+  await expect.poll(async () => Math.abs((await left()) - 12) <= 12).toBe(true)
+  await press(page, "j")
+  await expect.poll(() => focused(page)).toBe(`${MINE}#2`)
   await press(page, "g", "r")
   await expect.poll(() => panel(page)).toBe("repos")
 })
