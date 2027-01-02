@@ -29,6 +29,7 @@ const SNIPPET = 240;
 const MINE_MS = 5 * 60_000;
 const ANSWER_MS = 2_000;
 const JOB_MS = 2 * 86_400_000;
+const FOLLOW_MS = 5_000;
 const MAX_BODY = 900_000;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const run = promisify(execFile);
@@ -56,6 +57,8 @@ let siteHas = '';
 let siteDown = false;
 let lastHistory = 0;
 let busy = false;
+let following = null;
+let limitedUntil = 0; // GitHub wants no questions before this time
 let discovering = false;
 const extras = new Map(); // issue id -> { at, by, avatar, labels, people, comments, comment }
 
@@ -65,7 +68,10 @@ async function readToken() {
   token = stdout.trim();
 }
 
+const limited = () => new Error(`GitHub's limit is reached until ${new Date(limitedUntil).toISOString()}`);
 async function gql(query, variables = {}, retry = true) {
+  // Asking on during the wait makes it longer.
+  if (Date.now() < limitedUntil) throw limited();
   if (!token) await readToken();
   const res = await fetch('https://api.github.com/graphql', {
     method: 'POST',
@@ -79,7 +85,10 @@ async function gql(query, variables = {}, retry = true) {
   }
   const wait = Number(res.headers.get('retry-after')) * 1000;
   // The page shows the time in the clock of its reader.
-  const limit = () => new Error(`GitHub's limit is reached until ${new Date((wait ? Date.now() + wait : Number(res.headers.get('x-ratelimit-reset')) * 1000) || Date.now() + 60_000).toISOString()}`);
+  const limit = () => {
+    limitedUntil = (wait ? Date.now() + wait : Number(res.headers.get('x-ratelimit-reset')) * 1000) || Date.now() + 60_000;
+    return limited();
+  };
   if (res.status === 429 || (res.status === 403 && (wait || res.headers.get('x-ratelimit-remaining') === '0'))) throw limit();
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const body = await res.json();
@@ -442,10 +451,12 @@ async function turn() {
   }
 }
 
-// After a change the lists follow at once, not at the next turn.
-async function follow() {
-  while (busy) await sleep(200);
+// After a change the lists follow at once, not at the next turn. Changes right after each other share one read.
+const follow = () => (following ??= readAgain());
+async function readAgain() {
+  while (busy || Date.now() - lastPoll < FOLLOW_MS) await sleep(200);
   busy = true;
+  following = null;
   try {
     await poll();
     await sync(true);
