@@ -4,7 +4,7 @@ import { type Issue, keyOf, ownerOf, type Repo, type State, short } from "@/lib/
 import { asks, countRepos, factsOf, type Hidden, peopleOf, type Rule, rulesIn, sift, WHOLE } from "@/lib/rules"
 import { labelTest } from "@/lib/stats"
 
-export const SORTS = { open: "Most open", updatedAt: "Latest activity", opened: "Most opened today", closed: "Most closed today", name: "Name" }
+export const SORTS = { open: "Most open", updatedAt: "Latest activity", opened: "Most opened today", closed: "Most closed today", name: "Name", own: "My order" }
 export type RepoSort = keyof typeof SORTS
 export const ISSUE_SORTS = { latest: "Latest activity", newest: "Newest", oldest: "Oldest", comments: "Most comments", repo: "Repo" }
 export type IssueSort = keyof typeof ISSUE_SORTS
@@ -68,6 +68,8 @@ export function loadBoard(): Board {
 // What one panel shows and in which order, on top of the filters of the board. The list of repos uses `repoSort` and `accounts`, the others the rest.
 export const PLAIN = {
   repoSort: "open" as RepoSort,
+  // The repos from top to bottom, for the sort "My order".
+  order: [] as string[],
   sort: "latest" as IssueSort,
   state: "all" as keyof typeof STATES,
   accounts: [] as string[],
@@ -90,6 +92,7 @@ export function loadPanelViews(): PanelViews {
       panel,
       {
         repoSort: v?.repoSort && v.repoSort in SORTS ? v.repoSort : PLAIN.repoSort,
+        order: names(v?.order),
         sort: v?.sort && v.sort in ISSUE_SORTS ? v.sort : PLAIN.sort,
         state: v?.state && v.state in STATES ? v.state : PLAIN.state,
         accounts: names(v?.accounts),
@@ -223,13 +226,16 @@ export function listsOf(data: State, view: View, views: PanelViews, { rules, now
 
   // A search also keeps the repos that hold a matching issue.
   const holds = new Set(q ? [...everything, ...closed].map((i) => i.repo) : [])
-  const { repoSort: sort, accounts } = viewOf("repos")
+  const { repoSort: sort, accounts, order } = viewOf("repos")
+  const mine = new Map(order.map((name, i) => [name, i]))
+  // A repo that came later goes to the end.
+  const placeOf = (r: Repo) => mine.get(r.name) ?? mine.size
   const inOrder = (list: Repo[]) =>
     list
       .filter((r) => kept.has(r.name) && (has(r.name) || holds.has(r.name)) && (!accounts.length || accounts.includes(ownerOf(r.name))))
       .sort(
         (a, b) =>
-          (sort === "name" ? 0 : sort === "updatedAt" ? b.updatedAt.localeCompare(a.updatedAt) : b[sort] - a[sort]) ||
+          (sort === "name" ? 0 : sort === "updatedAt" ? b.updatedAt.localeCompare(a.updatedAt) : sort === "own" ? placeOf(a) - placeOf(b) || b.open - a.open : b[sort] - a[sort]) ||
           short(a.name).localeCompare(short(b.name)),
       )
   const [whole, own] = [rulesIn(rules, WHOLE), rulesIn(rules, "repos")]

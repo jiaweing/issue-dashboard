@@ -19,9 +19,10 @@ import { countPage } from "@/lib/count"
 import { readToken } from "@/lib/github"
 import { useInstall } from "@/lib/install"
 import { START, useLogin } from "@/lib/login"
-import { type Issue, keyOf, ownerOf, pathOf, sameIssue, short, type State, type Target } from "@/lib/issues"
+import { type Issue, keyOf, ownerOf, pathOf, type Repo, sameIssue, short, type State, type Target } from "@/lib/issues"
 import { isCovered, isOutside, startMarquee } from "@/lib/marquee"
 import { usePager } from "@/lib/pager"
+import { fillOrder } from "@/lib/panel-drag"
 import { freshKey, HISTORY_MS, useHistory, useIssues } from "@/lib/source"
 import { changeRules, rulesOf, useRules } from "@/lib/rule-store"
 import { factOfLabel, isBeyondStats, labelsLeftOut, leftOut, needsIssues, readHash, renameIn, type Rule, rulesIn, siftRows, toggleOut, WHOLE } from "@/lib/rules"
@@ -29,6 +30,7 @@ import { CHOICES, type Choices, FILTERS, labelsIn, loadChoices, withRest } from 
 import { usePull } from "@/lib/touch"
 import { cn } from "@/lib/utils"
 import { BOARD, type Board, DEFAULTS, isDeep, KINDS, knownViews, LAYOUT_ICONS, LAYOUTS, LISTS, type Lists, listsOf, loadBoard, loadPanelViews, loadView, MOD, nameOf, type PanelView, PLAIN, repoOf, savePanelViews, useMedia, usePhone, useWide, type View } from "@/lib/view"
+import { OwnOrder } from "@/own-order"
 import { PanelFilter, UNFILTERED } from "@/panel-filter"
 import { Panels, toTop } from "@/panels"
 import { AccountMenu, BoardForm, More, PhoneLink, Pick, Pop, SettingsMenu } from "@/parts"
@@ -242,8 +244,15 @@ export default function App() {
   function setPanel(panel: string, change: Partial<PanelView>) {
     toTop(panel)
     setShown(SHOWN)
-    setSaved((all) => ({ ...all, [panel]: { ...PLAIN, ...all[panel], ...change } }))
+    // An order of one's own begins with the one on screen.
+    const order = change.repoSort === "own" && !saved.repos?.order.length && lists ? { order: lists.repos.map((r) => r.name) } : {}
+    setSaved((all) => ({ ...all, [panel]: { ...PLAIN, ...all[panel], ...order, ...change } }))
   }
+  const orderRepos = (names: string[]) =>
+    setSaved((all) => {
+      const before = all.repos ?? PLAIN
+      return { ...all, repos: { ...before, order: fillOrder(before.order, names) } }
+    })
   // The filters go on with the new name of a label, and with the old one where another repo still has it.
   function carryLabel(repo: string, from: string, to: string) {
     const stays = [...everyIssue.values()].some((i) => i.repo !== repo && i.labels?.some((l) => l.name === from))
@@ -378,6 +387,7 @@ export default function App() {
   const isPicked = new Set(picked)
 
   function list(panel: string, found: Lists) {
+    const repoRow = (r: Repo) => <RepoRow key={r.name} repo={r} fresh={fresh.get(`${r.name} ${r.open}`)} on={repos.includes(r.name)} now={now} />
     if (panel === "repos")
       return found.repos.length ? (
         <Rows
@@ -397,9 +407,13 @@ export default function App() {
             )
           }}
         >
-          {found.repos.map((r) => (
-            <RepoRow key={r.name} repo={r} fresh={fresh.get(`${r.name} ${r.open}`)} on={repos.includes(r.name)} now={now} />
-          ))}
+          {views.repos?.repoSort === "own" ? (
+            <OwnOrder names={found.repos.map((r) => r.name)} onOrder={orderRepos}>
+              {(name) => repoRow(found.repos.find((r) => r.name === name)!)}
+            </OwnOrder>
+          ) : (
+            found.repos.map(repoRow)
+          )}
         </Rows>
       ) : (
         <Nothing />

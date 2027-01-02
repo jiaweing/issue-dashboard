@@ -13,6 +13,7 @@ import { say } from "@/lib/actions"
 import { checkNames, namesIn, readToken, saveToken } from "@/lib/github"
 import { isPlainClick } from "@/lib/issues"
 import { boardOf, logOut, useLogin } from "@/lib/login"
+import { fillOrder, sortHandle, useSortable } from "@/lib/panel-drag"
 import { type Settings, setSettings, SPEEDS, STAYS, THEMES, TINT_COLORS, TINTS, useSettings } from "@/lib/settings"
 import { cn } from "@/lib/utils"
 import { usePhone } from "@/lib/view"
@@ -285,7 +286,7 @@ function readBoardNames(): Record<string, string> {
 const accountsIn = (board: string) => board.split("+").join(", ")
 const boardName = (board: string) => readBoardNames()[board] || accountsIn(board)
 
-function SavedBoard({ board, onBoard }: { board: string; onBoard: (board: string) => void }) {
+function SavedBoard({ board, onBoard, item }: { board: string; onBoard: (board: string) => void; item: object }) {
   const [name, setName] = useState(() => boardName(board))
   function save(next: string) {
     const before = name
@@ -303,7 +304,7 @@ function SavedBoard({ board, onBoard }: { board: string; onBoard: (board: string
     })
   }
   return (
-    <div data-board={board} className="flex items-center">
+    <div data-board={board} {...item} {...sortHandle} className="flex items-center rounded-md data-dragging:bg-popover data-[dragging=lift]:shadow-lg">
       <Button asChild variant="ghost" className="h-11 min-w-0 flex-1 justify-start gap-2 px-2 font-normal md:h-9">
         <a
           href={`/${board}`}
@@ -331,7 +332,16 @@ export function BoardForm({ board, onBoard, className }: { board: string; onBoar
   const [token, setToken] = useState(readToken)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [recent] = useState(() => readRecent().filter((b) => b !== board))
+  const [recent, setRecent] = useState(() => readRecent().filter((b) => b !== board))
+  const sort = useSortable({
+    items: recent,
+    axis: "y",
+    labelOf: boardName,
+    onReorder(next) {
+      localStorage.setItem(RECENT, JSON.stringify(fillOrder(readRecent(), next)))
+      setRecent(next)
+    },
+  })
   const { can, me } = useLogin()
   // A login does everything that a token does.
   const [byHand, setByHand] = useState(!!token)
@@ -346,7 +356,9 @@ export function BoardForm({ board, onBoard, className }: { board: string; onBoar
     saveToken(token.trim())
     try {
       const next = (await checkNames(typed)).join("+")
-      localStorage.setItem(RECENT, JSON.stringify([next, ...readRecent().filter((b) => b !== next)].slice(0, 6)))
+      const saved = readRecent()
+      // One that is there keeps its place, because the order may be somebody's own.
+      if (!saved.includes(next)) localStorage.setItem(RECENT, JSON.stringify([next, ...saved].slice(0, 6)))
       onBoard(next)
     } catch (e) {
       saveToken(before)
@@ -397,10 +409,15 @@ export function BoardForm({ board, onBoard, className }: { board: string; onBoar
         {busy ? "Opening" : "Open"}
       </Button>
       {recent.length > 0 && (
-        <div className="-mx-2">
-          {recent.map((b) => (
-            <SavedBoard key={b} board={b} onBoard={onBoard} />
-          ))}
+        <div className="relative -mx-2">
+          <p aria-live="polite" className="sr-only">
+            {sort.message}
+          </p>
+          <div {...sort.listProps}>
+            {recent.map((b) => (
+              <SavedBoard key={b} board={b} onBoard={onBoard} item={sort.itemProps(b)} />
+            ))}
+          </div>
         </div>
       )}
     </form>

@@ -57,7 +57,7 @@ export function PanelFilter(props: Props) {
         }}
         onBack={page ? () => setPage(null) : undefined}
         action={
-          <Button variant="ghost" className="h-8 max-md:h-11" disabled={page ? !view[page].length : !on && !order} onClick={() => onChange(page ? { [page]: [] } : PLAIN)}>
+          <Button variant="ghost" className="h-8 max-md:h-11" disabled={page ? !view[page].length : !on && !order} onClick={() => onChange(page ? { [page]: [] } : { ...PLAIN, order: view.order })}>
             Reset
           </Button>
         }

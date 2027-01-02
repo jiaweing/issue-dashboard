@@ -19,7 +19,7 @@ Every open issue, update and close across all your GitHub repos on one live page
 - The latest comment shows under each issue, and in full when you point at it.
 - Click repos to filter, or drag over several. Ctrl and Shift work too, and a click on empty space clears. Open any repo as its own panel.
 - Close, reopen, label, assign and rename issues, one or many at once, with an undo after closing. Write comments, open new issues and run failed GitHub Actions again.
-- Move, resize and close panels. Each one has its own order and filters by state, label, repo and person, and keeps them. List, cards, grid or compact.
+- Drag panels, repos and saved boards into your own order. Resize, rename and close panels. Each one has its own order and filters by state, label, repo and person, and keeps them. List, cards, grid or compact.
 - Stats of every issue: opened and closed, closing rate against the period before, what is stuck, how old it is and how long closing takes. Filter by repo, label and period, sort every column, see charts or tables.
 - Light, dark and full black.
 - Counts visits on issues.jiaweing.com without cookies: the kind of page or link, never a name or a search. Your own copy counts nothing.
