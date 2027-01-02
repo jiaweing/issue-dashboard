@@ -7,6 +7,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { Tags } from "@/issue-panel"
 import { closeIssues, openWindow, type Reason, reopenIssues, useActions } from "@/lib/actions"
+import { countLink } from "@/lib/count"
 import { ago, type Issue, isPlainClick, keyOf, ownerOf, pathOf, type Repo, short } from "@/lib/issues"
 import { useSettings } from "@/lib/settings"
 import { startMarquee } from "@/lib/marquee"
@@ -325,7 +326,10 @@ export function Rows({ kind, panel, picks, menu, className, children }: RowsProp
     </>
   )
 }
-const visit = (url: string) => window.open(url, "_blank", "noopener")
+const visit = (url: string) => {
+  countLink(url)
+  window.open(url, "_blank", "noopener")
+}
 
 type RepoMenuProps = { names: string[]; picked: string[]; wide: boolean; onPick: (names: string[]) => void; onPin: (names: string[]) => void; onCopy: (text: string) => void }
 

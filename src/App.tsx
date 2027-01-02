@@ -15,6 +15,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { BoardName, IssuePanel } from "@/issue-panel"
 import { connect, openWindow, pruneEdits, say, useActions, withEdits } from "@/lib/actions"
+import { countPage } from "@/lib/count"
 import { readToken } from "@/lib/github"
 import { useInstall } from "@/lib/install"
 import { START, useLogin } from "@/lib/login"
@@ -153,6 +154,7 @@ export default function App() {
     addEventListener("popstate", back)
     return () => removeEventListener("popstate", back)
   }, [])
+  useEffect(countPage, [board, page, target?.repo, target?.number])
   // On the board of a name, the visitor's own login or token decides what may be changed.
   const who = board ? (me?.tag ?? readToken()) : ""
   useEffect(() => connect(board, board ? !!who : isMine), [board, who, isMine])

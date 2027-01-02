@@ -22,6 +22,7 @@ Every open issue, update and close across all your GitHub repos on one live page
 - Move, resize and close panels. Each one has its own order and filters by state, label, repo and person, and keeps them. List, cards, grid or compact.
 - Stats of every issue: opened and closed, closing rate against the period before, what is stuck, how old it is and how long closing takes. Filter by repo, label and period, sort every column, see charts or tables.
 - Light, dark and full black.
+- Counts visits on issues.jiaweing.com without cookies: the kind of page or link, never a name or a search. Your own copy counts nothing.
 - Installs as an app and opens offline. On phones, drawers pull up to full height, lists swipe and rows have a hold menu.
 
 | Key | |
