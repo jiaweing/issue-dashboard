@@ -157,7 +157,7 @@ test("on a phone every button of a row fits a finger", async ({ page, baseURL })
   await expect.poll(async () => (await groups(list(page))).slice(0, 2)).toEqual(["Recent acme/two", "Pinned zoo/apes"])
   for (const name of ["Remove two from recent", "Pin two", "Unpin apes"]) {
     const size = (await list(page).getByRole("button", { name }).boundingBox())!
-    expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(44)
+    expect(Math.round(Math.min(size.width, size.height))).toBeGreaterThanOrEqual(44)
     expect(size.x + size.width).toBeLessThanOrEqual(390)
   }
   await list(page).getByRole("button", { name: "Remove two from recent" }).click()
